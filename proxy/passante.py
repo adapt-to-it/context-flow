@@ -5,7 +5,7 @@ Si usa come HTTPS_PROXY: apre il TLS solo di api.anthropic.com (certificato loca
 e per ogni altro host fa da tunnel cieco. Senza certificato è un tunnel cieco per tutti.
 Registra per ogni richiesta solo forma, tempi e usage: mai intestazioni di autorizzazione, mai testo.
 """
-import collections, gzip, http.client, http.server, json, os, re, select, socket, ssl, sys, threading, time
+import collections, gzip, http.client, http.server, json, os, re, select, socket, ssl, subprocess, sys, threading, time
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 47821
 LOGDIR = sys.argv[2] if len(sys.argv) > 2 else os.path.expanduser("~/.claude/context-flow/log")
@@ -14,6 +14,7 @@ UPSTREAM = "api.anthropic.com"
 HOP = {"host", "content-length", "accept-encoding", "connection", "transfer-encoding", "keep-alive", "expect",
        "proxy-connection", "proxy-authorization"}
 IDLE, LOCK = collections.deque(), threading.Lock()  # connessioni all'API pronte al riuso: (connessione, ora)
+NAMES = {}  # pid -> eseguibili del client e di suo padre, letti una volta sola per processo
 TLS = None
 if os.path.exists(os.path.join(CERTS, "leaf.pem")):
     TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -24,6 +25,31 @@ if os.path.exists(os.path.join(CERTS, "leaf.pem")):
 def log(rec):
     with LOCK, open(os.path.join(LOGDIR, time.strftime("passante-%Y%m%d.jsonl")), "a") as f:
         f.write(json.dumps(rec) + "\n")
+
+
+def peer_pid(port):
+    """Processo che ha aperto la connessione locale da questa porta (netstat, circa 4 ms)."""
+    try:
+        out = subprocess.run(["/usr/sbin/netstat", "-anv", "-p", "tcp"], capture_output=True, text=True, timeout=2)
+        for line in out.stdout.splitlines():
+            f = line.split()
+            if len(f) > 10 and f[3] == f"127.0.0.1.{port}" and f[4] == f"127.0.0.1.{PORT}":
+                return int(f[10])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+
+
+def who(pid):
+    """Eseguibile del processo e di suo padre. Mai gli argomenti: possono contenere testo dell'utente."""
+    names = []
+    try:
+        for _ in range(2):
+            out = subprocess.run(["/bin/ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True, timeout=2)
+            pid, name = out.stdout.split(None, 1)
+            names.append(name.strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return names
 
 
 def relay(a, b):
@@ -45,30 +71,44 @@ def relay(a, b):
 
 
 def upstream(method, path, body, headers):
-    """Invia all'API. Riusa una connessione recente; se quella è morta riprova una volta con una nuova."""
+    """Invia all'API. Riusa una connessione recente; se quella è morta riprova con un'altra.
+
+    Una richiesta già spedita non si rimanda mai da qui, salvo GET e HEAD: arriverebbe all'API due volte
+    (è successo: la seconda copia di un `continue` riceve 400). In quel caso il client riceve 502 e decide lui.
+    Ritorna anche i tentativi falliti (fase ed errore), che finiscono nel log.
+    """
+    failed = []
     while True:
         try:
             conn, parked = IDLE.pop()
         except IndexError:
             conn, parked = None, 0
-        if conn and time.time() - parked > 20:
+        # scaduta, oppure l'API l'ha già chiusa (un socket fermo che diventa leggibile è una chiusura)
+        if conn and (time.time() - parked > 20 or conn.sock is None or select.select([conn.sock], [], [], 0)[0]):
             conn.close()
             continue
         reused = conn is not None
         conn = conn or http.client.HTTPSConnection(UPSTREAM, timeout=900)
+        phase = "invio"
         try:
             conn.request(method, path, body=body, headers=headers)
-            return conn, conn.getresponse(), reused
-        except (http.client.HTTPException, OSError):
+            phase = "risposta"
+            return conn, conn.getresponse(), reused, failed
+        except (http.client.HTTPException, OSError) as e:
             conn.close()
-            if not reused:
+            if not reused or (phase == "risposta" and method not in ("GET", "HEAD")):
                 raise
+            failed.append(f"{phase}:{type(e).__name__}")
 
 
 def describe(rec, raw, headers, text):
     """Forma della richiesta e usage della risposta, per le misure. Nessun contenuto."""
     rec["usage"] = (re.findall(r'"usage":(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})', text) or [None])[-1]
     rec["stop_reason"] = (re.findall(r'"stop_reason":"(\w+)"', text) or [None])[-1]
+    if (rec.get("status") or 0) >= 400:  # tipo e messaggio dell'errore dell'API: parole dell'API, non dell'utente
+        kind = re.search(r'"error":\{.*?"type":"(\w+)"', text)
+        msg = re.search(r'"message":"((?:[^"\\]|\\.){0,200})', text)
+        rec["api_error"] = [kind and kind.group(1), msg and msg.group(1)]
     if not rec["path"].startswith("/v1/messages"):
         return
     body = json.loads(gzip.decompress(raw) if headers.get("content-encoding") == "gzip" else raw)
@@ -92,9 +132,17 @@ class H(http.server.BaseHTTPRequestHandler):
         mine = rec["pc"] is not None and not rec["ua"]
         try:
             if host == UPSTREAM and TLS and mine:  # da qui le richieste arrivano in chiaro a do_POST
+                pid = peer_pid(self.client_address[1])
+                if pid not in NAMES:  # ora, perché un client che rifiuta il certificato esce subito
+                    NAMES.clear() if len(NAMES) > 2000 else None
+                    NAMES[pid] = who(pid) if pid else []
                 self.connection.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
                 opened = True
-                self.connection = TLS.wrap_socket(self.connection, server_side=True)
+                try:
+                    self.connection = TLS.wrap_socket(self.connection, server_side=True)
+                except OSError:  # il client non si fida del certificato, o ha rinunciato: si annota chi era
+                    rec.update(pid=pid, client=NAMES[pid])
+                    raise
                 self.rfile, self.wfile = self.connection.makefile("rb"), self.connection.makefile("wb")
                 self.close_connection = False
                 return
@@ -150,7 +198,9 @@ class H(http.server.BaseHTTPRequestHandler):
                 return log(rec)
             hdrs = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
             hdrs["Accept-Encoding"] = "identity"
-            conn, r, rec["reused"] = upstream(self.command, self.path, raw or None, hdrs)
+            conn, r, rec["reused"], failed = upstream(self.command, self.path, raw or None, hdrs)
+            if failed:
+                rec["retried"] = failed
         except Exception as e:
             rec.update(status=502, error=type(e).__name__)
             self.send_error(502, "context-flow: API non raggiungibile")
@@ -175,6 +225,9 @@ class H(http.server.BaseHTTPRequestHandler):
                     seen = seen + chunk if len(seen) < 4000 else seen[:4000] + (seen[4000:] + chunk)[-4000:]
                 if chunked:
                     self.wfile.write(b"0\r\n\r\n")
+                # Il corpo è finito: va chiusa la risposta, altrimenti dopo una risposta con Content-Length
+                # http.client spedisce la richiesta successiva e solo dopo rifiuta di leggerne la risposta.
+                r.close()
                 IDLE.append((conn, time.time())) if not r.will_close else conn.close()
             except (OSError, http.client.HTTPException):  # stop del client o taglio dell'API: chiudere ferma la generazione
                 conn.close()
