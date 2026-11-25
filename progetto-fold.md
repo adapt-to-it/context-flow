@@ -1,8 +1,8 @@
 # Progetto del fold nel proxy
 
 Scritto il 25 novembre 2026. Parte da `startfromhere.md` (soluzione A) e dalle misure del proxy
-passante (`proxy/passante.py`, in servizio dal 24 novembre 2026). È un progetto: nessuna riga di
-questo documento è ancora codice, e il proxy in servizio oggi non modifica nulla.
+passante (`proxy/passante.py`, in servizio dal 24 novembre 2026). Del fold esiste solo il modulo di
+prova usato per l'esperimento del punto 3; il proxy in servizio oggi non modifica nulla.
 
 ## In breve
 
@@ -35,7 +35,7 @@ Altri fatti verificati:
 - **Le richieste `count_tokens` non contano la conversazione:** 2.925 su 2.925 portano 1 messaggio
   (mediana 623 byte). La decisione di compattare non passa da lì; non vanno piegate.
 - **La soglia di compattazione segue i `usage` delle risposte** (provato in salita: con 990k
-  dichiarati Claude Code compatta). In discesa non è provato: vedi il punto 3.
+  dichiarati Claude Code compatta). In discesa non è provato: vedi il punto 4.
 - **Di cosa è fatto un contesto grande** (`studio/picco.py`, 91 sessioni con picco oltre 200k, stima):
   nella parte vecchia i risultati dei tool sono il 31% dei token spiegati e il 93% dei loro caratteri
   sta in risultati oltre 800 caratteri; i thinking il 12%; gli elenchi di tool e skill che Claude Code
@@ -88,7 +88,7 @@ Dopo la frontiera resta una coda di messaggi recenti intatti (50k token come pun
 - **Risultati dei tool** oltre una soglia: restano le prime e le ultime righe, più un puntatore al
   file dell'originale.
 - **Input dei tool** grandi (contenuto di `Write`, `Edit`): stesso trattamento.
-- **Thinking** prima della frontiera: tolti, sempre gli stessi. È il punto più incerto (punto 3).
+- **Thinking** prima della frontiera: tolti, sempre gli stessi. Provato: l'API lo accetta (punto 3).
 - **Non si tocca:** testo dell'utente e dell'assistente, prompt di sistema, definizioni dei tool,
   promemoria di sistema. Gli elenchi di tool ripetuti sono un candidato per dopo, solo se il passo 0
   dice che pesano davvero.
@@ -101,7 +101,7 @@ aver risposto e li usa al primo avanzamento della frontiera.
 
 Il puntatore indica un file locale: il modello lo rilegge con il tool `Read` che ha già, senza tool
 nuovi. Se `Read` fuori dalla cartella di lavoro fa comparire una richiesta di permesso, si passa a un
-server MCP con un tool `unfold` (soluzione G). Da verificare al passo 1.
+server MCP con un tool `unfold` (soluzione G). Nella prova la rilettura è riuscita; nell'app va ancora vista (punto 4).
 
 ### Quando un `create` non arriva
 
@@ -125,48 +125,70 @@ Dentro un turno lungo arrivano solo `continue`. Se il contesto supera la soglia 
 - **RAM:** il prototipo Python carica il corpo intero (fino a 2,3 MB, parecchie volte tanto una
   volta decodificato). Il proxy finale in Rust deve piegare in streaming e tenere lo stato su disco.
 
-## 3. Cosa non so ancora
+## 3. Cosa ha detto l'esperimento
 
-In ordine: le prime decidono se il progetto sta in piedi.
+Fatto il 25 novembre 2026 con una seconda istanza del proxy sulla porta 47822 (`proxy/prova_fold.py`) e
+una sessione di prova fuori dalla repo, avviata come fa l'app. Il proxy in servizio non è stato toccato.
+Consumo: 604k token scritti in cache (148k su Opus 5.5) e 1,34M letti.
 
-1. **L'API accetta un `create` di prima parte piegato?** Con thread e thinking attivi, su Fable 5.2 e
-   Opus 5.5. Dietro un host non di prima parte modificare la cronologia non dava errore ma i
-   thinking venivano scartati in silenzio; togliere in modo stabile quelli vecchi lo evitava. Sul
-   percorso vero non è provato.
-2. **Il `continue` dopo un `create` piegato funziona,** e il `create` successivo con la stessa piega
-   legge la cache?
-3. **Claude Code si accorge della differenza?** Nel binario ci sono le categorie
-   `thread_fingerprint_mismatch`, `history_reshaped`, `history_rewound`: non so se confrontano
-   qualcosa che il fold altera.
-4. **La soglia segue i `usage` anche in discesa?** Con la cronologia locale intera e `usage` bassi,
-   Claude Code potrebbe stimare da sé la dimensione e compattare lo stesso.
-5. **Il 404 provocato a metà turno** è indolore come i 3 naturali?
-6. **Il puntatore a file** si rilegge senza richieste di permesso, e quante volte il modello rilegge?
-   Il criterio era: 10 `unfold` in 30 minuti sono troppi.
-7. **Quanto libera davvero il fold** (passo 0).
-8. **Condizioni d'uso dell'abbonamento** per un proxy che riscrive le richieste: non verificate.
-9. **Il blocco delle sessioni non presidiate:** nelle 8 compattazioni osservate nessuna sessione si
+| Prova | Esito |
+| --- | --- |
+| `create` con 3 risultati dei tool piegati, Fable 5.2 | 200. Contesto da 129k a 98k token |
+| `continue` subito dopo | 200. Letti dalla cache 98.025 token: tutta la versione piegata |
+| Nuovo `create` con la stessa piega riapplicata | 200. Letti 109.774, scritti 5.827: il prefisso piegato resta in cache |
+| Rilettura dell'originale | Il modello ha aperto il file del puntatore e ha risposto giusto (un valore che esisteva solo nel risultato piegato) |
+| `continue` guastato a metà turno | L'API risponde 404 `thread_not_found`; Claude Code rimanda subito un `create`, il proxy lo piega, il turno finisce. Nello stream dell'app non compare nessun errore |
+| Thinking tolti prima della frontiera, compreso uno ancora valido | 200, nessuna trasformazione segnalata, il modello continua a ragionare |
+| `create` piegato e `continue` su Opus 5.5 | 200 entrambi, risposta giusta |
+
+Cose imparate lungo la strada:
+
+- **L'API dice cosa scarta.** La risposta porta `input_transformations`: i thinking nati su un prefisso
+  diverso vengono tolti con `thinking_dropped` e motivo `prefix_binding_mismatch`, senza errore. È
+  successo anche senza fold, quando tra una prova e l'altra sono cambiati i tool, e Claude Code lo annota
+  nei transcript (`thinking_drop`): capita già nelle sessioni vere. I thinking nati **dopo** il fold non
+  vengono scartati ai `create` successivi, se la piega è la stessa.
+- **Claude Code non si accorge del fold:** dopo un `create` piegato torna a mandare `continue`. La scelta
+  tra `create` e `continue` è tutta sua (`thread_presumed_expired`, `transcript_drift`,
+  `anchor_rewritten`) e guarda solo la sua cronologia locale.
+- **Promemoria ed elenchi di tool viaggiano come messaggi con ruolo `system` dentro la cronologia,** e a
+  ogni ripresa se ne aggiunge uno (da 10k a 60k caratteri nella prova). Sono i candidati più grossi dopo
+  i risultati dei tool.
+- **Corpo esatto del 404,** per poterlo produrre nel proxy senza chiamare l'API:
+  `{"type":"error","error":{"type":"not_found_error","message":"No thread state was found for the requested `previous_message_id`. Replay the full conversation with `thread: {\"type\": \"create\"}` to start a new Thread.","details":{"error_code":"thread_not_found"}},"request_id":"..."}`.
+- **Per riprodurre l'app con `claude -p`** servono ingresso e uscita `stream-json` e un ambiente pulito
+  (`env -i`): con le variabili ereditate da una sessione Claude Code il client non usa i thread.
+
+Limiti della prova: una sessione corta (130k token al massimo), 12 richieste al modello principale, un
+solo fold. L'effetto del fold su un thinking ancora valido non è isolato: quelli vecchi erano già
+scartati per il cambio dei tool.
+
+## 4. Cosa non so ancora
+
+1. **La soglia segue i `usage` anche in discesa?** Con la cronologia locale intera e `usage` bassi,
+   Claude Code potrebbe stimare da sé la dimensione e compattare lo stesso. Si vede solo su una
+   sessione lunga vera.
+2. **Nell'app, la rilettura del puntatore passa senza richieste di permesso?** Nella prova `Read` e
+   `Bash` erano permessi in anticipo; l'app usa la modalità di permesso automatica.
+3. **Quante volte il modello rilegge.** Il criterio era: 10 `unfold` in 30 minuti sono troppi.
+4. **Quanto libera davvero il fold** su contesti grandi (passo 0).
+5. **Condizioni d'uso dell'abbonamento** per un proxy che riscrive le richieste: non verificate.
+6. **Il blocco delle sessioni non presidiate:** nelle 8 compattazioni osservate nessuna sessione si
    è fermata. Manca ancora la descrizione di cosa vede l'utente quando succede.
 
-## 4. Passi
+## 5. Passi
 
 Ogni passo ha un'uscita chiara e si può fermare lì.
 
-| Passo | Cosa | Tocca il servizio | Uscita |
+| Passo | Cosa | Tocca il servizio | Stato |
 | --- | --- | --- | --- |
-| 0 | Il proxy registra, per ogni `create`, i caratteri per tipo di blocco e per età (solo dimensioni, mai contenuti) | Sì: copia e rilancio del proxy | Composizione vera e token liberabili |
-| 1 | Esperimento su una sessione di prova, con una seconda istanza del proxy su un'altra porta: incognite 1–6 | No | Sì o no per tipo di blocco e per modello |
-| 2 | Fold in ombra su tutte le sessioni: calcola, non applica, registra quanto avrebbe tolto e quanta cache avrebbe riscritto | Sì | Costo pesato atteso (criterio 2 di `startfromhere.md`) |
-| 3 | Fold vero su una sessione scelta dall'utente, poi su tutte | Sì | Zero compattazioni, zero interventi, riletture contate |
-| 4 | Riassunti di Haiku fuori banda, proxy in Rust | Sì | RAM e qualità |
+| 1 | Esperimento su una sessione di prova con una seconda istanza del proxy | No | Fatto: l'API e Claude Code accettano il fold |
+| 0 | Il proxy registra, per ogni `create`, i caratteri per tipo di blocco e per età (solo dimensioni, mai contenuti) | Sì: copia e rilancio del proxy | Da fare |
+| 2 | Fold in ombra su tutte le sessioni: calcola, non applica, registra quanto avrebbe tolto e quanta cache avrebbe riscritto | Sì | Da fare, si può unire al passo 0 |
+| 3 | Fold vero su una sessione scelta dall'utente, poi su tutte | Sì | Da fare |
+| 4 | Riassunti di Haiku fuori banda, proxy in Rust | Sì | Da fare |
 
-L'esperimento del passo 1 parte da una copia di una sessione media (60–80k token) ripresa con
-`claude -p --resume <id> --fork-session`, con le variabili che usa l'app
-(`CLAUDE_CODE_ENTRYPOINT=claude-desktop`, `ANTHROPIC_BASE_URL=https://api.anthropic.com`): la prima
-richiesta è un `create` con cronologia intera. Costa alcune riscritture di cache di quella
-dimensione sull'abbonamento.
-
-## 5. Come si giudica
+## 6. Come si giudica
 
 I quattro criteri di `startfromhere.md`, più due numeri che il proxy sa già misurare:
 

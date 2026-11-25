@@ -1,6 +1,7 @@
 """Proxy passante di context-flow: inoltra a api.anthropic.com senza modificare nulla.
 
-Uso: python3 passante.py [porta] [cartella_log] [cartella_certificati]
+Uso: python3 passante.py [porta] [cartella_log] [cartella_certificati] [modulo_di_prova]
+Il quarto argomento serve solo alle istanze di prova (vedi prova_fold.py): senza, nulla viene riscritto.
 Si usa come HTTPS_PROXY: apre il TLS solo di api.anthropic.com (certificato locale, vedi crea-certificati.sh)
 e per ogni altro host fa da tunnel cieco. Senza certificato è un tunnel cieco per tutti.
 Registra per ogni richiesta solo forma, tempi e usage: mai intestazioni di autorizzazione, mai testo.
@@ -20,6 +21,12 @@ if os.path.exists(os.path.join(CERTS, "leaf.pem")):
     TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     TLS.load_cert_chain(os.path.join(CERTS, "leaf.pem"), os.path.join(CERTS, "leaf.key"))
     TLS.set_alpn_protocols(["http/1.1"])
+PIEGA = None  # solo per le istanze di prova: modulo che può riscrivere il corpo delle richieste (quarto argomento)
+if len(sys.argv) > 4:
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location("piega", sys.argv[4])
+    PIEGA = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(PIEGA)
 
 
 def log(rec):
@@ -198,7 +205,15 @@ class H(http.server.BaseHTTPRequestHandler):
                 return log(rec)
             hdrs = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
             hdrs["Accept-Encoding"] = "identity"
-            conn, r, rec["reused"], failed = upstream(self.command, self.path, raw or None, hdrs)
+            sent = raw
+            if PIEGA:  # il modulo vede solo il corpo; se sbaglia parte l'originale
+                try:
+                    new = PIEGA.richiesta(rec, gzip.decompress(raw) if self.headers.get("content-encoding") == "gzip" else raw)
+                    if new is not None:
+                        sent, hdrs = new, {k: v for k, v in hdrs.items() if k.lower() != "content-encoding"}
+                except Exception as e:
+                    rec["fold_error"] = f"{type(e).__name__}: {e}"[:200]
+            conn, r, rec["reused"], failed = upstream(self.command, self.path, sent or None, hdrs)
             if failed:
                 rec["retried"] = failed
         except Exception as e:
@@ -223,6 +238,8 @@ class H(http.server.BaseHTTPRequestHandler):
                     self.wfile.write(b"%x\r\n%b\r\n" % (len(chunk), chunk) if chunked else chunk)
                     self.wfile.flush()
                     seen = seen + chunk if len(seen) < 4000 else seen[:4000] + (seen[4000:] + chunk)[-4000:]
+                    if PIEGA:
+                        PIEGA.risposta(rec, chunk)
                 if chunked:
                     self.wfile.write(b"0\r\n\r\n")
                 # Il corpo è finito: va chiusa la risposta, altrimenti dopo una risposta con Content-Length
