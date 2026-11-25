@@ -183,8 +183,8 @@ Ogni passo ha un'uscita chiara e si può fermare lì.
 | Passo | Cosa | Tocca il servizio | Stato |
 | --- | --- | --- | --- |
 | 1 | Esperimento su una sessione di prova con una seconda istanza del proxy | No | Fatto: l'API e Claude Code accettano il fold |
-| 0 | Il proxy registra, per ogni `create`, i caratteri per tipo di blocco e per età (solo dimensioni, mai contenuti) | Sì: copia e rilancio del proxy | Da fare |
-| 2 | Fold in ombra su tutte le sessioni: calcola, non applica, registra quanto avrebbe tolto e quanta cache avrebbe riscritto | Sì | Da fare, si può unire al passo 0 |
+| 0 | Il proxy registra, per ogni `create`, i caratteri per tipo di blocco e per messaggio (solo dimensioni, mai contenuti) | Sì: copia e rilancio del proxy | In servizio dal 25 novembre 2026 sera (`proxy/ombra.py`); si legge con `studio/ombra.py` |
+| 2 | Fold in ombra: dal profilo per messaggio registrato al passo 0 si simula fuori linea ogni politica di frontiera (quanto toglie, quanta cache riscrive) | No | Da fare: manca il simulatore, e servono almeno un giorno di dati |
 | 3 | Fold vero su una sessione scelta dall'utente, poi su tutte | Sì | Da fare |
 | 4 | Riassunti di Haiku fuori banda, proxy in Rust | Sì | Da fare |
 

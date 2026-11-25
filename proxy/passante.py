@@ -1,7 +1,8 @@
 """Proxy passante di context-flow: inoltra a api.anthropic.com senza modificare nulla.
 
 Uso: python3 passante.py [porta] [cartella_log] [cartella_certificati] [modulo_di_prova]
-Il quarto argomento serve solo alle istanze di prova (vedi prova_fold.py): senza, nulla viene riscritto.
+Il quarto argomento carica un modulo che vede il corpo delle richieste: ombra.py misura senza modificare
+(in servizio), prova_fold.py riscrive (solo istanze di prova). Senza, il corpo non viene nemmeno letto.
 Si usa come HTTPS_PROXY: apre il TLS solo di api.anthropic.com (certificato locale, vedi crea-certificati.sh)
 e per ogni altro host fa da tunnel cieco. Senza certificato è un tunnel cieco per tutti.
 Registra per ogni richiesta solo forma, tempi e usage: mai intestazioni di autorizzazione, mai testo.
@@ -21,7 +22,7 @@ if os.path.exists(os.path.join(CERTS, "leaf.pem")):
     TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     TLS.load_cert_chain(os.path.join(CERTS, "leaf.pem"), os.path.join(CERTS, "leaf.key"))
     TLS.set_alpn_protocols(["http/1.1"])
-PIEGA = None  # solo per le istanze di prova: modulo che può riscrivere il corpo delle richieste (quarto argomento)
+PIEGA = None  # modulo facoltativo che vede il corpo delle richieste (quarto argomento): ombra.py o prova_fold.py
 if len(sys.argv) > 4:
     import importlib.util
     _spec = importlib.util.spec_from_file_location("piega", sys.argv[4])
