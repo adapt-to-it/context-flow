@@ -163,6 +163,24 @@ Limiti della prova: una sessione corta (130k token al massimo), 12 richieste al 
 solo fold. L'effetto del fold su un thinking ancora valido non è isolato: quelli vecchi erano già
 scartati per il cambio dei tool.
 
+### Prime misure d'ombra (26 novembre 2026, 16,5 ore, 13 `create` oltre 150k)
+
+Campione piccolo: 1 ripresa a freddo, 2 compattazioni, 4 `create` oltre 250k. Non basta per scegliere una
+politica di frontiera, ma la composizione è già chiara:
+
+- **Piegare risultati e input dei tool toglie poco:** 15k token di mediana, più 12k di thinking, su un
+  contesto mediano di 211k (resta l'87%).
+- **Il grosso sono i messaggi di ruolo `system` (27% dei caratteri, 45k token di mediana prima della coda)
+  e le definizioni dei tool (24%).** I risultati dei tool sono il 15%.
+- I messaggi di sistema sono soprattutto annunci di tool che compaiono e spariscono a ogni riconnessione
+  di un server MCP, con le istruzioni dei server ripetute. Nella sessione di prova 123k caratteri su 254k
+  erano ripetizioni di un annuncio precedente. Dal 26 novembre il modulo d'ombra registra, per categoria e
+  per messaggio, quanti caratteri sono ripetuti.
+
+Conseguenza per il progetto: la v1 deve piegare anche gli annunci di tool superati, altrimenti non tiene
+lontana la compattazione. Va prima capito cosa si può togliere senza che il modello perda la lista dei
+tool disponibili.
+
 ## 4. Cosa non so ancora
 
 1. **La soglia segue i `usage` anche in discesa?** Con la cronologia locale intera e `usage` bassi,
