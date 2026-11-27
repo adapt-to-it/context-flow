@@ -189,6 +189,52 @@ Sui 45 `create` oltre 150k con la misura completa (contesto mediano 239k token):
 Conseguenza per il progetto: la v1 resta quella del punto 2 (risultati, input, thinking). Per scendere
 sotto i 180k servono una coda più corta o riassunti, e il margine vero sopra il pavimento è di circa 150k.
 
+### Simulazione delle politiche (27 novembre 2026, 46 ore, 4.728 richieste)
+
+`studio/simula.py` rigioca il log del proxy sotto una politica: ricollega ogni `continue` al suo padre
+(4.091 su 4.094), riconosce le conversazioni dai profili dei `create` (127) e per ogni richiesta calcola
+contesto, token letti e scritti in cache come sarebbero stati con il fold. Il costo è pesato: scrittura 2,
+lettura 0,05 (0,025 su Fable). La prova è `studio/prova_simula.py`: un caso calcolato a mano e gli
+invarianti sul log vero.
+
+| Politica (coda 30k) | Costo pesato | Conversazioni oltre 360k (reali 8) | Avanzamenti freddo / caldo / provocati |
+| --- | --- | --- | --- |
+| Nessun fold | 100% | 8 | 0 |
+| Solo a freddo (pausa oltre 60 minuti) | 98,3% | 5 | 9 / 0 / 0 |
+| A caldo sopra 300k, solo sui `create` spontanei | 99,1% | 2 | 9 / 6 / 0 |
+| A caldo sopra 250k, solo sui `create` spontanei | 100,6% | 1 | 8 / 17 / 0 |
+| Sopra 300k con 404 provocato, guadagno minimo 20k | 100,3% | 1 | 9 / 2 / 9 |
+| **Sopra 250k con 404 provocato, guadagno minimo 20k** | **100,9%** | **1** | **8 / 10 / 11** |
+| Sopra 200k con 404 provocato, guadagno minimo 20k | 102,2% | 1 | 8 / 18 / 20 |
+| Sopra 200k con 404 provocato, senza guadagno minimo | 122% (145% con coda 50k) | 1 | 7 / 24 / 146 |
+
+Cosa dice:
+
+- **Il fold non costa.** Tutte le politiche sensate stanno tra il 98% e il 103% del costo reale: la cache
+  riscritta a ogni avanzamento è pagata dai token che non si rileggono più.
+- **Serve il 404 provocato, con un guadagno minimo.** Aspettare i `create` spontanei lascia passare le
+  catene lunghe di soli `continue` (una è cresciuta da 100k a 366k senza un solo `create`). Senza guadagno
+  minimo, però, sopra la soglia si ripiega a ogni richiesta e il costo sale del 20–45%.
+- **Coda 30k contro 50k:** 1–2 punti di costo in meno con 30k, stesso esito sui picchi.
+- **La conversazione che resta oltre 360k** è quella catena da 100k a 366k: il simulatore conosce solo il
+  profilo dell'ultimo `create`, quindi di ciò che i `continue` hanno aggiunto non sa cosa si piega. Per le
+  catene lunghe i numeri con il 404 provocato sono un limite inferiore di quanto si toglie.
+
+Sui 30 `create` oltre 250k (mediana 297k) il fold prima di una coda di 30k toglie 114k token (39%).
+Restano: 61k di tool e prompt di sistema, 31k di coda, e prima della coda 47k di messaggi di ruolo
+`system`, 29k di messaggi `user` e 17k di `assistant`. Cioè di ciò che sta prima della coda sopravvive
+circa il 45%.
+
+**Il fold senza modello raddoppia la vita di una conversazione, non la rende infinita.** Con quel 45% la
+soglia di 360k si raggiunge a un contesto grezzo di circa 690k. Delle 7 sessioni arrivate alla
+compattazione, 6 avrebbero avuto un contesto grezzo tra 389k e 569k e non avrebbero compattato; una (1.026k,
+tre compattazioni) avrebbe compattato una volta. È una stima da mediane, non una simulazione: dopo una
+compattazione reale il log non dice più come sarebbe cresciuto il contesto senza.
+
+Politica scelta per il passo 3: coda 30k, soglia alta 250k, 404 provocato, guadagno minimo 20k, a freddo
+dopo 60 minuti. Non modellate: le riletture dei puntatori (ogni rilettura riporta token nel contesto) e i
+47k di messaggi di ruolo `system` vecchi, che sono il primo candidato per una v2.
+
 ## 4. Cosa non so ancora
 
 1. **La soglia segue i `usage` anche in discesa?** Con la cronologia locale intera e `usage` bassi,
@@ -197,7 +243,9 @@ sotto i 180k servono una coda più corta o riassunti, e il margine vero sopra il
 2. **Nell'app, la rilettura del puntatore passa senza richieste di permesso?** Nella prova `Read` e
    `Bash` erano permessi in anticipo; l'app usa la modalità di permesso automatica.
 3. **Quante volte il modello rilegge.** Il criterio era: 10 `unfold` in 30 minuti sono troppi.
-4. **Quanto libera davvero il fold** su contesti grandi (passo 0).
+4. **Cosa si piega di ciò che i `continue` aggiungono in una catena lunga:** il proxy misura solo i
+   `create`; misurando anche le richieste di compattazione (cronologia intera, senza `thread`) si avrebbe
+   il profilo al picco.
 5. **Condizioni d'uso dell'abbonamento** per un proxy che riscrive le richieste: non verificate.
 6. **Il blocco delle sessioni non presidiate:** nelle 8 compattazioni osservate nessuna sessione si
    è fermata. Manca ancora la descrizione di cosa vede l'utente quando succede.
@@ -210,7 +258,7 @@ Ogni passo ha un'uscita chiara e si può fermare lì.
 | --- | --- | --- | --- |
 | 1 | Esperimento su una sessione di prova con una seconda istanza del proxy | No | Fatto: l'API e Claude Code accettano il fold |
 | 0 | Il proxy registra, per ogni `create`, i caratteri per tipo di blocco e per messaggio (solo dimensioni, mai contenuti) | Sì: copia e rilancio del proxy | In servizio dal 25 novembre 2026 sera (`proxy/ombra.py`); si legge con `studio/ombra.py` |
-| 2 | Fold in ombra: dal profilo per messaggio registrato al passo 0 si simula fuori linea ogni politica di frontiera (quanto toglie, quanta cache riscrive) | No | Da fare: manca il simulatore, e servono almeno un giorno di dati |
+| 2 | Fold in ombra: dal profilo per messaggio registrato al passo 0 si simula fuori linea ogni politica di frontiera (quanto toglie, quanta cache riscrive) | No | Fatto il 27 novembre 2026 (`studio/simula.py`): il fold non costa e raddoppia la vita di una conversazione; politica scelta al punto 3 |
 | 3 | Fold vero su una sessione scelta dall'utente, poi su tutte | Sì | Da fare |
 | 4 | Riassunti di Haiku fuori banda, proxy in Rust | Sì | Da fare |
 
