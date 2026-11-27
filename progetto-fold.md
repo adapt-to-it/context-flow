@@ -163,23 +163,31 @@ Limiti della prova: una sessione corta (130k token al massimo), 12 richieste al 
 solo fold. L'effetto del fold su un thinking ancora valido non è isolato: quelli vecchi erano già
 scartati per il cambio dei tool.
 
-### Prime misure d'ombra (26 novembre 2026, 16,5 ore, 13 `create` oltre 150k)
+### Misure d'ombra (27 novembre 2026, 45,8 ore, 17 con traffico)
 
-Campione piccolo: 1 ripresa a freddo, 2 compattazioni, 4 `create` oltre 250k. Non basta per scegliere una
-politica di frontiera, ma la composizione è già chiara:
+110 `create` del modello principale in 29 sessioni: 58 oltre 150k, 24 oltre 250k, 8 oltre 300k; 10 riprese a
+freddo, 19 `create` a caldo oltre 250k, 8 compattazioni a soglia. 3.720 richieste al modello, tutte 200,
+nessun errore del modulo.
 
-- **Piegare risultati e input dei tool toglie poco:** 15k token di mediana, più 12k di thinking, su un
-  contesto mediano di 211k (resta l'87%).
-- **Il grosso sono i messaggi di ruolo `system` (27% dei caratteri, 45k token di mediana prima della coda)
-  e le definizioni dei tool (24%).** I risultati dei tool sono il 15%.
-- I messaggi di sistema sono soprattutto annunci di tool che compaiono e spariscono a ogni riconnessione
-  di un server MCP, con le istruzioni dei server ripetute. Nella sessione di prova 123k caratteri su 254k
-  erano ripetizioni di un annuncio precedente. Dal 26 novembre il modulo d'ombra registra, per categoria e
-  per messaggio, quanti caratteri sono ripetuti.
+Sui 45 `create` oltre 150k con la misura completa (contesto mediano 239k token):
 
-Conseguenza per il progetto: la v1 deve piegare anche gli annunci di tool superati, altrimenti non tiene
-lontana la compattazione. Va prima capito cosa si può togliere senza che il modello perda la lista dei
-tool disponibili.
+| Parte | Token (mediana) | Si può piegare? |
+| --- | --- | --- |
+| Definizioni dei tool | 44k | No: fisse a ogni richiesta |
+| Messaggi di ruolo `system` nella cronologia | 50k | Poco: solo 7k sono ripetizioni di un messaggio precedente (15%, tra 3% e 33%) |
+| Risultati, input dei tool e thinking, in tutta la cronologia | 82k | Sì |
+| di cui prima di una coda di 50k | 43k (23k risultati e input, 20k thinking) | Sì, senza toccare il lavoro recente |
+
+- **Un fold senza modello prima della coda porta il contesto mediano da 229k a 181k (82%),** p90 214k.
+- **L'ipotesi delle ripetizioni non regge.** Nella sessione di prova metà dei messaggi di sistema era
+  ripetizione, ma lì le riprese erano artificiali. Nelle sessioni vere il primo messaggio di sistema è un
+  blocco d'avvio da circa 55k caratteri (ambiente, skill, istruzioni MCP) e gli annunci di tool sono pochi
+  e diversi tra loro (5% ripetuto).
+- **Circa 80–90k token sono un pavimento che nessun fold tocca:** definizioni dei tool, prompt di sistema e
+  blocco d'avvio. Dipende da quanti server MCP e plugin sono collegati, non dalla conversazione.
+
+Conseguenza per il progetto: la v1 resta quella del punto 2 (risultati, input, thinking). Per scendere
+sotto i 180k servono una coda più corta o riassunti, e il margine vero sopra il pavimento è di circa 150k.
 
 ## 4. Cosa non so ancora
 
