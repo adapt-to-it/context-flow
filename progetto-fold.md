@@ -243,9 +243,10 @@ dopo 60 minuti. Non modellate: le riletture dei puntatori (ogni rilettura riport
 2. **Nell'app, la rilettura del puntatore passa senza richieste di permesso?** Nella prova `Read` e
    `Bash` erano permessi in anticipo; l'app usa la modalità di permesso automatica.
 3. **Quante volte il modello rilegge.** Il criterio era: 10 `unfold` in 30 minuti sono troppi.
-4. **Cosa si piega di ciò che i `continue` aggiungono in una catena lunga:** il proxy misura solo i
-   `create`; misurando anche le richieste di compattazione (cronologia intera, senza `thread`) si avrebbe
-   il profilo al picco.
+4. **Cosa si piega di ciò che i `continue` aggiungono in una catena lunga:** fino al 27 novembre il
+   proxy misurava solo i `create`. Dal 27 novembre 2026 sera misura anche le richieste senza `thread` con
+   corpo oltre 300 kB, cioè le compattazioni: la conversazione al picco. Ne arrivano circa 5 al giorno;
+   `studio/ombra.py` le riassume a parte appena ce ne sono.
 5. **Condizioni d'uso dell'abbonamento** per un proxy che riscrive le richieste: non verificate.
 6. **Il blocco delle sessioni non presidiate:** nelle 8 compattazioni osservate nessuna sessione si
    è fermata. Manca ancora la descrizione di cosa vede l'utente quando succede.
@@ -257,7 +258,7 @@ Ogni passo ha un'uscita chiara e si può fermare lì.
 | Passo | Cosa | Tocca il servizio | Stato |
 | --- | --- | --- | --- |
 | 1 | Esperimento su una sessione di prova con una seconda istanza del proxy | No | Fatto: l'API e Claude Code accettano il fold |
-| 0 | Il proxy registra, per ogni `create`, i caratteri per tipo di blocco e per messaggio (solo dimensioni, mai contenuti) | Sì: copia e rilancio del proxy | In servizio dal 25 novembre 2026 sera (`proxy/ombra.py`); si legge con `studio/ombra.py` |
+| 0 | Il proxy registra, per ogni `create`, i caratteri per tipo di blocco e per messaggio (solo dimensioni, mai contenuti) | Sì: copia e rilancio del proxy | In servizio dal 25 novembre 2026 sera (`proxy/ombra.py`); dal 27 sera anche le compattazioni; si legge con `studio/ombra.py` |
 | 2 | Fold in ombra: dal profilo per messaggio registrato al passo 0 si simula fuori linea ogni politica di frontiera (quanto toglie, quanta cache riscrive) | No | Fatto il 27 novembre 2026 (`studio/simula.py`): il fold non costa e raddoppia la vita di una conversazione; politica scelta al punto 3 |
 | 3 | Fold vero su una sessione scelta dall'utente, poi su tutte | Sì | Da fare |
 | 4 | Riassunti di Haiku fuori banda, proxy in Rust | Sì | Da fare |

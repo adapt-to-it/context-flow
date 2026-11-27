@@ -1,6 +1,8 @@
 """Modulo d'ombra per passante.py (quarto argomento): misura i `create`, non modifica mai nulla.
 
 Per ogni richiesta con cronologia intera aggiunge alla riga di log `ombra`: solo dimensioni in caratteri, mai contenuti.
+Cronologia intera: i `create` e le richieste senza `thread` con corpo oltre BIG_BODY (le compattazioni, che portano
+la conversazione al suo picco); nel log le seconde si riconoscono dal campo `thread` nullo.
   sistema, tool: caratteri del prompt di sistema e delle definizioni dei tool
   tipi:     caratteri per "ruolo:tipo di blocco" su tutta la cronologia
   immagini: numero di immagini
@@ -13,6 +15,7 @@ Con il profilo si simula fuori linea qualunque politica di frontiera (studio/), 
 import collections, json, re, time
 
 BIG_RESULT, BIG_INPUT, POINTER = 800, 2000, 370  # soglie in caratteri; un blocco piegato diventa inizio più puntatore
+BIG_BODY = 300_000  # byte del corpo oltre i quali si misura anche una richiesta senza thread
 # categoria di un blocco di testo di ruolo system, dal suo inizio: si registra l'etichetta, mai il testo
 CATEGORIES = [("tool tolti", r"deferred tools are no longer available"), ("tool annunciati", r"deferred tools are (now )?available"),
               ("server mcp", r"MCP servers? (require|are|have)|MCP Server Instructions"), ("stile di risposta", r"output style is active"),
@@ -70,11 +73,14 @@ def misura(body):
 
 def richiesta(rec, plain):
     """Chiamata da passante.py prima dell'inoltro. Ritorna sempre None: la richiesta parte com'è arrivata."""
-    if rec["path"] != "/v1/messages" or b'"thread":{"type":"create"}' not in plain:
+    if rec["path"] != "/v1/messages":
+        return None
+    if b'"thread":{"type":"create"}' not in plain and (len(plain) < BIG_BODY or b'"thread":{' in plain):
         return None
     t0 = time.time()
     body = json.loads(plain)
-    if (body.get("thread") or {}).get("type") == "create":  # la stessa sequenza può comparire dentro un testo
+    kind = (body.get("thread") or {}).get("type")  # la stessa sequenza può comparire dentro un testo
+    if kind == "create" or (kind is None and len(plain) >= BIG_BODY):
         rec["ombra"] = misura(body)
         rec["ombra"]["ms"] = round((time.time() - t0) * 1000, 1)
     return None
