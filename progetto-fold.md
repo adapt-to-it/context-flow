@@ -173,8 +173,33 @@ dopo ne legge 211k. Tre riletture di originali chieste dall'utente: riuscite, ci
 contesto. Un originale che era a sua volta il risultato di un `Read` torna con i numeri di riga doppi: è solo
 estetica.
 
-Non ancora visti dal vivo: l'avanzamento a caldo, il 404 provocato, e la soglia di compattazione di Claude
-Code con l'`usage` sceso. Arrivano quando la sessione torna sopra 250k.
+**404 provocato dal vivo (13:03).** Con le soglie abbassate per un minuto (`alta` 100k, `coda` 10k): il
+`continue` è tornato 404 (`thread_not_found`), un secondo dopo Claude Code ha rimandato il `create`, il fold
+è avanzato da 155 a 213 messaggi con motivo `provocato`, risposta 200. Nel transcript nessun errore, il turno
+è proseguito da solo.
+
+**La cache non ha fatto quello che il simulatore assumeva.** Quel `create` ha letto dalla cache solo 49k
+token (tool e prompt di sistema) e ne ha riscritti 165k, anche se i primi 155 messaggi erano identici a
+quelli del `create` di tre minuti prima. Il motivo: la cache si ritrova solo ai punti segnati con
+`cache_control`, e Claude Code segna la fine della conversazione, non la frontiera. Quando la frontiera
+avanza, il testo cambia prima dell'ultimo punto segnato e si riscrive tutto ciò che segue tool e prompt.
+Rifatti i conti con questa regola su 113 ore di log (10.632 richieste):
+
+| Politica (coda 30k, 404 provocato) | Costo con l'ipotesi vecchia | Costo con la cache vista dal vivo |
+| --- | --- | --- |
+| Solo a freddo | 97,0% | 97,0% |
+| Alta 300k, guadagno 20k | 100,0% | 100,1% |
+| Alta 250k, guadagno 20k (in servizio) | 100,9% | 103,0% |
+| Alta 250k, guadagno 40k | 100,5% | 101,8% |
+| Alta 200k, guadagno 20k | 101,9% | 106,2% |
+
+Le conversazioni oltre 360k scendono da 21 a 4 con tutte le politiche a caldo. Il fold resta quasi gratis,
+ma non del tutto: 3% in più con la politica in servizio. Per riportarlo all'1% il proxy dovrebbe segnare con
+`cache_control` il messaggio prima della frontiera (al più 4 punti per richiesta: va prima contato quanti
+ne usa Claude Code).
+
+Non ancora visti dal vivo: l'avanzamento a caldo su un `create` spontaneo e la soglia di compattazione di
+Claude Code con l'`usage` sceso.
 
 ## 3. Cosa ha detto l'esperimento
 
