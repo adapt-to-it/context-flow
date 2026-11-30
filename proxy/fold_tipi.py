@@ -1,0 +1,22 @@
+"""Costanti condivise del fold in servizio (proxy/fold.py e proxy/fold_nucleo.py)."""
+import re
+
+INIZIO = 200  # caratteri dell'originale che restano in testa al sostituto
+NOTA = ("\n[context-flow: risultato piegato, {n} caratteri in tutto. "
+        "L'originale intero è nel file {path}: rileggilo con Read se ti serve.]")
+ID_VALIDO = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")  # tool_use_id e sessioni usati come nomi di file
+
+# fold.json nella cartella di base sovrascrive queste voci; le soglie sono in token
+PREDEFINITI = {
+    "sessioni": [],        # identificativi di sessione in cui il fold è vero; "*" = tutte
+    "asciutto": False,     # vero: nelle altre sessioni calcola e registra tutto, ma la richiesta parte com'è
+    "coda": 30000,         # token recenti che il fold non tocca
+    "alta": 250000,        # a caldo si avanza quando il contesto stimato arriva qui
+    "guadagno": 20000,     # a caldo (anche provocato) si avanza solo se libera almeno questi token
+    "freddo": 3600,        # secondi di pausa oltre i quali avanzare non costa cache
+    "provoca": True,       # guasta il previous_message_id di un continue sopra `alta`: l'API risponde 404
+    "pausa_provoca": 600,  # secondi minimi tra due 404 provocati nella stessa conversazione
+    "thinking": True,      # toglie i thinking prima della frontiera
+    "soglia": 800,         # caratteri oltre i quali un risultato dei tool si piega
+}
+K_INIZIALE, K_MIN, K_MAX = 0.4, 0.2, 0.8  # token per carattere: stima di partenza e limiti della taratura

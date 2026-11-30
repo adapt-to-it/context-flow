@@ -125,6 +125,33 @@ Dentro un turno lungo arrivano solo `continue`. Se il contesto supera la soglia 
 - **RAM:** il prototipo Python carica il corpo intero (fino a 2,3 MB, parecchie volte tanto una
   volta decodificato). Il proxy finale in Rust deve piegare in streaming e tenere lo stato su disco.
 
+### Com'è fatto in servizio (30 novembre 2026)
+
+`proxy/fold.py` è il modulo che il proxy carica (al posto di `ombra.py`, che continua a misurare da dentro):
+`proxy/fold_nucleo.py` ha le funzioni pure, `proxy/fold_tipi.py` le costanti. Rispetto al progetto sopra:
+
+- **Si piegano i risultati dei tool oltre 800 caratteri e si tolgono i thinking** prima della frontiera. Gli
+  input dei tool grandi non si toccano ancora: l'esperimento non li aveva provati.
+- **Conversazione** = modello più primo messaggio; la frontiera è un indice di messaggio con l'impronta del
+  messaggio che la precede. Se l'impronta non torna (compattazione, cronologia riscritta) si riparte da zero.
+- **Stato:** `~/.claude/context-flow/fold/<sessione>/stato.json` (frontiera, impronta, token per carattere,
+  ultima richiesta) e `originali/<tool_use_id>.txt`. Niente `mappa.jsonl`: il sostituto è una funzione del
+  solo originale, quindi basta la frontiera.
+- **404 provocato:** il proxy non risponde da sé, guasta il `previous_message_id` del `continue` e lascia
+  che sia l'API a dare il suo 404 vero. Al più uno ogni 10 minuti per conversazione.
+- **Comandi** in `~/.claude/context-flow/fold.json`, riletto a ogni modifica, senza riavvii:
+  `{"sessioni": ["<id>"], "asciutto": true}`. Nelle sessioni elencate il fold è vero; con `asciutto` le altre
+  sono seguite con gli stessi conti ma partono com'è. Soglie predefinite in `fold_tipi.py`: la politica scelta
+  al punto 3.
+- **Interruttore:** `touch ~/.claude/context-flow/fold-spento` ferma tutto all'istante. Per tornare alla sola
+  misura: `sh proxy/installa.sh ombra`.
+- **Log:** campo `fold` della riga (frontiera, motivo dell'avanzamento, caratteri tolti, stima del contesto):
+  solo numeri. Si legge con `python3 studio/fold_log.py`.
+- **Prove:** `proxy/prova_nucleo.py`, `proxy/prova_servizio_fold.py` (una conversazione finta dal primo
+  `create` al 404 provocato). Una prova dal vivo separata non è stata possibile: la CLI `claude` non ha un
+  accesso valido su questa macchina. In asciutto, sui primi `create` veri: nessun errore, 6 ms l'uno, e su
+  una sessione a 279k token il fold avrebbe tolto 255k caratteri (circa 95k token).
+
 ## 3. Cosa ha detto l'esperimento
 
 Fatto il 25 novembre 2026 con una seconda istanza del proxy sulla porta 47822 (`proxy/prova_fold.py`) e
@@ -268,7 +295,7 @@ Ogni passo ha un'uscita chiara e si può fermare lì.
 | 1 | Esperimento su una sessione di prova con una seconda istanza del proxy | No | Fatto: l'API e Claude Code accettano il fold |
 | 0 | Il proxy registra, per ogni `create`, i caratteri per tipo di blocco e per messaggio (solo dimensioni, mai contenuti) | Sì: copia e rilancio del proxy | In servizio dal 25 novembre 2026 sera (`proxy/ombra.py`); dal 27 sera anche le compattazioni; si legge con `studio/ombra.py` |
 | 2 | Fold in ombra: dal profilo per messaggio registrato al passo 0 si simula fuori linea ogni politica di frontiera (quanto toglie, quanta cache riscrive) | No | Fatto il 27 novembre 2026 (`studio/simula.py`): il fold non costa e raddoppia la vita di una conversazione; politica scelta al punto 3 |
-| 3 | Fold vero su una sessione scelta dall'utente, poi su tutte | Sì | Da fare |
+| 3 | Fold vero su una sessione scelta dall'utente, poi su tutte | Sì | In servizio dal 30 novembre 2026 in asciutto su tutte le sessioni; il fold vero aspetta la sessione scelta |
 | 4 | Riassunti di Haiku fuori banda, proxy in Rust | Sì | Da fare |
 
 ## 6. Come si giudica

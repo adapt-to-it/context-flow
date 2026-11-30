@@ -1,0 +1,261 @@
+"""Fold in servizio: piega i risultati dei tool nelle sessioni attive (fold.json in BASE).
+
+passante.py lo carica al posto di ombra.py: richiesta(rec, plain) prima dell'inoltro, risposta(rec, pezzo) per ogni
+pezzo dello stream. Un'eccezione fa partire l'originale. Le richieste fuori dal fold passano com'è, e l'ombra
+misura comunque i create.
+"""
+import json
+import os
+import re
+import sys
+import threading
+import time
+
+QUI = os.path.dirname(os.path.abspath(__file__))
+if QUI not in sys.path:
+    sys.path.insert(0, QUI)
+import fold_nucleo as nucleo  # noqa: E402
+import ombra  # noqa: E402
+from fold_tipi import ID_VALIDO, K_INIZIALE, K_MAX, K_MIN, PREDEFINITI  # noqa: E402
+
+BASE = os.environ.get("CF_FOLD") or os.path.expanduser("~/.claude/context-flow")
+MAX_IDS = 20000  # identificativi di messaggio ricordati per ritrovare la conversazione di un continue
+MAX_SEGUITE = 64  # richieste seguite in attesa della fine dello stream
+MAX_BUFFER = 65536  # byte di stream accumulati per una richiesta seguita; oltre si rinuncia alla taratura
+USO = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+RE_ID = re.compile(rb'"id":"(msg_[A-Za-z0-9_-]{1,128})"')
+RE_USO = {n: re.compile(rb'"%s":(\d+)[,}]' % n.encode("ascii")) for n in USO}
+
+_lock = threading.Lock()  # stato, mappe e file di stato
+_cfg = None  # (mtime di fold.json, impostazioni)
+_sessioni = {}  # sessione -> {chiave: conversazione}
+_ids = {}  # identificativo di messaggio -> (sessione, conversazione)
+_seguite = {}  # id(rec) -> richiesta seguita in attesa della fine dello stream
+
+
+def ora():
+    return time.time()
+
+
+def _conv(chiave, F=0, impronta=None, k=K_INIZIALE, t=None):
+    return {"chiave": chiave, "F": F, "impronta": impronta, "k": k, "t": t, "ctx": None, "car": [], "ris": [],
+            "forza": False, "t_provoca": None}
+
+
+def _impostazioni():
+    # con _lock tenuto: fold.json sopra PREDEFINITI, riletto quando cambia mtime
+    global _cfg
+    percorso = os.path.join(BASE, "fold.json")
+    try:
+        mtime = os.stat(percorso).st_mtime
+    except FileNotFoundError:
+        mtime = None
+    if _cfg is None or _cfg[0] != mtime:
+        cfg = dict(PREDEFINITI)
+        if mtime is not None:
+            with open(percorso, encoding="utf-8") as f:
+                cfg.update((k, v) for k, v in json.load(f).items() if k in PREDEFINITI)
+        _cfg = (mtime, cfg)
+    return _cfg[1]
+
+
+def _reale(sessione, cfg):
+    # fold vero solo nelle sessioni elencate ("*" = tutte)
+    return sessione in cfg["sessioni"] or "*" in cfg["sessioni"]
+
+
+def _attiva(sessione, cfg):
+    # le sessioni elencate hanno il fold vero; con "asciutto" le altre sono seguite senza toccare le richieste
+    if not isinstance(sessione, str) or not ID_VALIDO.match(sessione):
+        return False
+    if not _reale(sessione, cfg) and not cfg["asciutto"]:
+        return False
+    return not os.path.exists(os.path.join(BASE, "fold-spento"))
+
+
+def _cartella(sessione):
+    return os.path.join(BASE, "fold", sessione)
+
+
+def _convs(sessione):
+    # con _lock tenuto: lo stato della sessione è letto dal disco al primo uso
+    if sessione not in _sessioni:
+        convs = {}
+        try:
+            with open(os.path.join(_cartella(sessione), "stato.json"), encoding="utf-8") as f:
+                dati = json.load(f)
+        except FileNotFoundError:
+            dati = {}
+        for chiave, s in dati.items():
+            convs[chiave] = _conv(chiave, F=s["F"], impronta=s["impronta"], k=s["k"], t=s["t"])
+        _sessioni[sessione] = convs
+    return _sessioni[sessione]
+
+
+def _salva(sessione):
+    # con _lock tenuto: scrittura atomica, cartella 700
+    cartella = _cartella(sessione)
+    os.makedirs(cartella, mode=0o700, exist_ok=True)
+    dati = {c: {"F": v["F"], "impronta": v["impronta"], "k": v["k"], "t": v["t"]}
+            for c, v in _sessioni[sessione].items()}
+    percorso = os.path.join(cartella, "stato.json")
+    tmp = percorso + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(dati, f)
+    os.replace(tmp, percorso)
+
+
+def _ricorda(msg_id, sessione, conv):
+    # con _lock tenuto
+    _ids[msg_id] = (sessione, conv)
+    while len(_ids) > MAX_IDS:
+        del _ids[next(iter(_ids))]
+
+
+def _segui(rec, sessione, conv, inviati):
+    # con _lock tenuto: la richiesta resta in attesa dello stream; rec è tenuto vivo, quindi id(rec) non si riusa
+    _seguite[id(rec)] = {"rec": rec, "sessione": sessione, "conv": conv, "inviati": inviati, "buf": b""}
+    while len(_seguite) > MAX_SEGUITE:
+        del _seguite[next(iter(_seguite))]
+
+
+def _bytes(body):
+    return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def _id_guasto(msg_id):
+    # ultimi 6 caratteri → 000000 (111111 se già così): l'API non trova il messaggio e risponde 404
+    return msg_id[:-6] + ("111111" if msg_id[-6:] == "000000" else "000000")
+
+
+def _create(rec, sessione, cfg, body):
+    # con _lock tenuto
+    t0 = ora()
+    messaggi = body.get("messages") or []
+    misura = ombra.misura(body)
+    car = [p[1] for p in misura["profilo"]]
+    fissi = misura["sistema"] + misura["tool"]
+    cartella = os.path.join(_cartella(sessione), "originali")
+    soglia, thinking = cfg["soglia"], cfg["thinking"]
+    chiave = nucleo.chiave(body)
+    convs = _convs(sessione)
+    conv = convs.get(chiave)
+    if conv is None:
+        conv = convs[chiave] = _conv(chiave)
+    conv["car"] = car
+    conv["ris"] = nucleo.risparmi(messaggi, cartella, soglia, thinking)
+    ris, F, k = conv["ris"], conv["F"], conv["k"]
+    azzerata = F > len(messaggi) or (F > 0 and nucleo.impronta(messaggi[F - 1]) != conv["impronta"])
+    if azzerata:  # cronologia riscritta (o due conversazioni con lo stesso primo messaggio): si riparte da zero
+        F = 0
+    adesso = ora()
+    C = nucleo.coda(car, k, cfg["coda"])
+    motivo = None
+    if C > F:
+        libera = k * sum(ris[F:C]) >= cfg["guadagno"]
+        if conv["forza"] and libera:
+            motivo = "provocato"
+        elif conv["t"] is not None and adesso - conv["t"] >= cfg["freddo"]:
+            motivo = "freddo"
+        elif libera and k * (fissi + sum(car) - sum(ris[:F])) >= cfg["alta"]:
+            motivo = "caldo"
+        if motivo:
+            F = C
+    # l'impronta si prende prima di piegare: piega() modifica i messaggi in place
+    impronta = nucleo.impronta(messaggi[F - 1]) if F > 0 else None
+    asciutto = not _reale(sessione, cfg)  # in asciutto non si piega e non si scrive: si conta soltanto
+    piegato = ({"tolti": sum(ris[:F]), "blocchi": None, "thinking": None} if asciutto
+               else nucleo.piega(messaggi, F, cartella, soglia, thinking))
+    tolti = piegato["tolti"]
+    dopo = fissi + sum(car) - tolti
+    inviati = fissi + sum(car) if asciutto else dopo
+    conv["F"], conv["impronta"], conv["forza"], conv["t"] = F, impronta, False, adesso
+    _salva(sessione)
+    _segui(rec, sessione, conv, inviati)
+    rec["fold"] = {"conv": chiave[:8], "F": F, "motivo": motivo, "tolti": tolti, "blocchi": piegato["blocchi"],
+                   "thinking": piegato["thinking"], "stima": int(k * dopo), "ms": round((ora() - t0) * 1000, 1)}
+    if azzerata:
+        rec["fold"]["azzerata"] = True
+    if asciutto:
+        rec["fold"]["asciutto"] = True
+    return _bytes(body) if tolti and not asciutto else None
+
+
+def _continue(rec, sessione, cfg, body):
+    # con _lock tenuto
+    prec = (body.get("thread") or {}).get("previous_message_id")
+    noto = _ids.get(prec) if isinstance(prec, str) else None
+    if noto is None or noto[0] != sessione:
+        return None
+    conv = noto[1]
+    messaggi = body.get("messages") or []
+    conv["car"] = conv["car"] + [p[1] for p in ombra.misura(body)["profilo"]]
+    conv["ris"] = conv["ris"] + nucleo.risparmi(messaggi, os.path.join(_cartella(sessione), "originali"),
+                                                 cfg["soglia"], cfg["thinking"])
+    adesso = ora()
+    F, k = conv["F"], conv["k"]
+    C = nucleo.coda(conv["car"], k, cfg["coda"])
+    risparmio = k * sum(conv["ris"][F:C])
+    asciutto = not _reale(sessione, cfg)  # in asciutto l'API ha la versione intera: il contesto piegato si stima
+    ctx = (conv["ctx"] or 0) - (k * sum(conv["ris"][:F]) if asciutto else 0)
+    provoca = (cfg["provoca"] and ctx >= cfg["alta"] and risparmio >= cfg["guadagno"]
+               and (conv["t_provoca"] is None or adesso - conv["t_provoca"] >= cfg["pausa_provoca"]))
+    if provoca:
+        conv["t_provoca"] = adesso
+        rec["fold"] = {"conv": conv["chiave"][:8], "provoca": True, "stima": int(ctx), "guadagno": int(risparmio)}
+        if asciutto:
+            rec["fold"]["asciutto"] = True
+        else:
+            conv["forza"] = True
+            body["thread"]["previous_message_id"] = _id_guasto(prec)
+    # la pausa è già stata usata sopra: t si aggiorna solo ora
+    conv["t"] = adesso
+    _salva(sessione)
+    _segui(rec, sessione, conv, None)
+    return _bytes(body) if provoca and not asciutto else None
+
+
+def richiesta(rec, plain):
+    """Chiamata da passante.py prima dell'inoltro: ritorna i byte da inviare, o None se la richiesta parte com'è."""
+    ombra.richiesta(rec, plain)
+    if rec["path"] != "/v1/messages" or b'"thread":{"type":"c' not in plain:
+        return None
+    with _lock:
+        cfg = _impostazioni()
+        sessione = rec.get("session")
+        if not _attiva(sessione, cfg):
+            return None
+        body = json.loads(plain)
+        tipo = (body.get("thread") or {}).get("type")
+        if tipo == "create":
+            return _create(rec, sessione, cfg, body)
+        if tipo == "continue":
+            return _continue(rec, sessione, cfg, body)
+    return None
+
+
+def risposta(rec, chunk):
+    """Chiamata da passante.py per ogni pezzo dello stream: per le richieste seguite cerca identificativo e usage."""
+    if id(rec) not in _seguite:  # quasi tutti i pezzi: nessun lock da aspettare
+        return
+    with _lock:
+        seguita = _seguite.get(id(rec))
+        if seguita is None or seguita["rec"] is not rec:
+            return
+        buf = seguita["buf"] + chunk
+        id_m = RE_ID.search(buf)
+        usi = [RE_USO[n].search(buf) for n in USO]
+        if id_m is None or any(u is None for u in usi):
+            if len(buf) > MAX_BUFFER:
+                del _seguite[id(rec)]
+            else:
+                seguita["buf"] = buf
+            return
+        del _seguite[id(rec)]
+        conv = seguita["conv"]
+        conv["ctx"] = ctx = sum(int(u.group(1)) for u in usi)
+        _ricorda(id_m.group(1).decode("ascii"), seguita["sessione"], conv)
+        inviati = seguita["inviati"]
+        if inviati and K_MIN <= ctx / inviati <= K_MAX:
+            conv["k"] = ctx / inviati
+            _salva(seguita["sessione"])

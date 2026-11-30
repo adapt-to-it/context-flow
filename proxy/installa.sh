@@ -1,14 +1,17 @@
 #!/bin/sh
-# Copia passante.py e ombra.py nella cartella di servizio e rilancia il LaunchAgent.
+# Copia il proxy e i suoi moduli nella cartella di servizio e rilancia il LaunchAgent con il modulo scelto:
+# fold (predefinito: misura d'ombra più fold nelle sessioni elencate in fold.json) oppure ombra (sola misura).
 # Se dopo il rilancio il proxy non risponde (salute e una richiesta attraverso il TLS), rimette la versione di prima.
 # Il rilancio interrompe per circa un secondo le richieste in corso di tutte le sessioni.
-# Uso: sh installa.sh
+# Uso: sh installa.sh [fold|ombra]
 set -u
 R="$(cd "$(dirname "$0")" && pwd)"
 D="$HOME/.claude/context-flow"
 P="$HOME/Library/LaunchAgents/it.contextflow.passante.plist"
 U="gui/$(id -u)"
 PB=/usr/libexec/PlistBuddy
+M="${1:-fold}"
+[ "$M" = fold ] || [ "$M" = ombra ] || { echo "modulo sconosciuto: $M"; exit 2; }
 
 argomenti() {  # riscrive gli argomenti del servizio: $@ dopo l'interprete
     $PB -c "Delete :ProgramArguments" "$P"
@@ -33,11 +36,11 @@ sano() {
 
 cp "$D/passante.py" "$D/passante.py.prec"
 cp "$P" "$D/plist.prec"
-cp "$R/passante.py" "$R/ombra.py" "$D/"
-argomenti "$D/passante.py" 47821 "$D/log" "$D/ca" "$D/ombra.py"
+cp "$R/passante.py" "$R/ombra.py" "$R/fold.py" "$R/fold_nucleo.py" "$R/fold_tipi.py" "$D/"
+argomenti "$D/passante.py" 47821 "$D/log" "$D/ca" "$D/$M.py"
 rilancia
 if sano; then
-    echo "installato: $(pgrep -f "$D/passante.py 47821")"
+    echo "installato con $M.py: $(pgrep -f "$D/passante.py 47821")"
 else
     cp "$D/passante.py.prec" "$D/passante.py"
     cp "$D/plist.prec" "$P"
