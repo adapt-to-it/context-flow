@@ -152,6 +152,24 @@ Dentro un turno lungo arrivano solo `continue`. Se il contesto supera la soglia 
   accesso valido su questa macchina. In asciutto, sui primi `create` veri: nessun errore, 6 ms l'uno, e su
   una sessione a 279k token il fold avrebbe tolto 255k caratteri (circa 95k token).
 
+### Prima sessione vera (30 novembre 2026, 10:33)
+
+Fold vero attivato sulla sessione di lavoro di questo progetto (`<id sessione>`, Fable 5.2, app desktop), a 294k
+token di contesto:
+
+| Cosa | Numero |
+| --- | --- |
+| Contesto prima e dopo il `create` piegato | 294k → 204k token (−90k, il 31%) |
+| Blocchi piegati e thinking tolti | 22 risultati dei tool, 28 thinking, 255k caratteri |
+| Costo dell'attivazione | 155k token riscritti in cache, 49k letti (una volta sola) |
+| `continue` successivo | 204.042 letti dalla cache: tutta la versione piegata |
+| Tempo speso dal proxy | 7,5 ms |
+| Rilettura di un originale con `Read` | Riuscita, senza richiesta di permesso (modalità auto) |
+| Errori, avvisi nell'app | Nessuno |
+
+Non ancora visti dal vivo: un avanzamento della frontiera dopo l'attivazione, il 404 provocato, e la soglia
+di compattazione di Claude Code con l'`usage` sceso. Arrivano quando la sessione torna sopra 250k.
+
 ## 3. Cosa ha detto l'esperimento
 
 Fatto il 25 novembre 2026 con una seconda istanza del proxy sulla porta 47822 (`proxy/prova_fold.py`) e
@@ -295,7 +313,7 @@ Ogni passo ha un'uscita chiara e si può fermare lì.
 | 1 | Esperimento su una sessione di prova con una seconda istanza del proxy | No | Fatto: l'API e Claude Code accettano il fold |
 | 0 | Il proxy registra, per ogni `create`, i caratteri per tipo di blocco e per messaggio (solo dimensioni, mai contenuti) | Sì: copia e rilancio del proxy | In servizio dal 25 novembre 2026 sera (`proxy/ombra.py`); dal 27 sera anche le compattazioni; si legge con `studio/ombra.py` |
 | 2 | Fold in ombra: dal profilo per messaggio registrato al passo 0 si simula fuori linea ogni politica di frontiera (quanto toglie, quanta cache riscrive) | No | Fatto il 27 novembre 2026 (`studio/simula.py`): il fold non costa e raddoppia la vita di una conversazione; politica scelta al punto 3 |
-| 3 | Fold vero su una sessione scelta dall'utente, poi su tutte | Sì | In servizio dal 30 novembre 2026 in asciutto su tutte le sessioni; il fold vero aspetta la sessione scelta |
+| 3 | Fold vero su una sessione scelta dall'utente, poi su tutte | Sì | In servizio dal 30 novembre 2026: fold vero su una sessione (294k → 204k), in asciutto sulle altre |
 | 4 | Riassunti di Haiku fuori banda, proxy in Rust | Sì | Da fare |
 
 ## 6. Come si giudica
