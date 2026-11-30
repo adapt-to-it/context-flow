@@ -129,6 +129,48 @@ def _id_guasto(msg_id):
     return msg_id[:-6] + ("111111" if msg_id[-6:] == "000000" else "000000")
 
 
+def _inizio_turno(messaggi):
+    """Indice del messaggio dell'utente che apre il turno, se questi messaggi finiscono con l'apertura di un turno:
+    l'ultimo messaggio non di ruolo system è dell'utente e non porta risultati dei tool. Altrimenti None."""
+    for i in range(len(messaggi) - 1, -1, -1):
+        m = messaggi[i]
+        if m.get("role") == "system":
+            continue
+        c = m.get("content")
+        if m.get("role") != "user" or (isinstance(c, list) and any(
+                isinstance(b, dict) and b.get("type") == "tool_result" for b in c)):
+            return None
+        return i
+    return None
+
+
+def _segno_cc(messaggi):
+    """Dove sta l'ultimo punto di cache già nella richiesta (quello di Claude Code): (messaggio, blocco) o None."""
+    for i in range(len(messaggi) - 1, -1, -1):
+        c = messaggi[i].get("content")
+        for b in range(len(c) - 1, -1, -1) if isinstance(c, list) else ():
+            if isinstance(c[b], dict) and isinstance(c[b].get("cache_control"), dict):
+                return i, b
+    return None
+
+
+def _segna(messaggi, punto, modello):
+    """Mette un punto di cache a [messaggio, blocco]; con blocco None sceglie nucleo.segna. Ritorna (messaggio,
+    punti aggiunti) o None. Un contenuto a stringa diventa il blocco di testo che Claude Code aveva segnato."""
+    i, b = punto
+    if b is None:
+        return nucleo.segna(messaggi, i, modello)
+    c = messaggi[i].get("content")
+    if isinstance(c, str) and b == 0 and c:
+        c = messaggi[i]["content"] = [{"type": "text", "text": c}]
+    if not isinstance(c, list) or b >= len(c) or not isinstance(c[b], dict):
+        return None
+    if isinstance(c[b].get("cache_control"), dict):
+        return i, 0
+    c[b]["cache_control"] = dict(modello)
+    return i, 1
+
+
 def _create(rec, sessione, cfg, body):
     # con _lock tenuto
     t0 = ora()
@@ -150,15 +192,21 @@ def _create(rec, sessione, cfg, body):
     if azzerata:  # cronologia riscritta (o due conversazioni con lo stesso primo messaggio): si riparte da zero
         F, conv["P"] = 0, None
     adesso = ora()
-    C = nucleo.coda(car, k, cfg["coda"])
+    # A inizio turno la frontiera è il messaggio dell'utente (coda zero): così la fine della richiesta coincide
+    # con la frontiera e la voce di cache che Claude Code scrive lì resta valida. A metà turno: coda in token.
+    inizio = _inizio_turno(messaggi) if cfg["turno"] else None
+    C = inizio if inizio is not None else nucleo.coda(car, k, cfg["coda"])
     motivo = None
     if C > F:
-        libera = k * sum(ris[F:C]) >= cfg["guadagno"]
+        libera = k * sum(ris[F:C]) >= (cfg["guadagno"] if inizio is None else cfg["guadagno_turno"])
+        prima = k * (fissi + sum(car) - sum(ris[:F]))
         if conv["forza"] and libera:
             motivo = "provocato"
         elif conv["t"] is not None and adesso - conv["t"] >= cfg["freddo"]:
             motivo = "freddo"
-        elif libera and k * (fissi + sum(car) - sum(ris[:F])) >= cfg["alta"]:
+        elif inizio is not None:
+            motivo = "turno" if libera and prima >= cfg["minimo"] else None
+        elif libera and prima >= cfg["alta"]:
             motivo = "caldo"
         if motivo:
             F = C
@@ -177,25 +225,37 @@ def _create(rec, sessione, cfg, body):
     # quindi due punti: il vecchio P (per leggere) e la frontiera nuova (per la volta dopo). Claude Code ne
     # usa 3 su 4: con un solo punto libero si tiene P finché la frontiera nuova non vale il doppio.
     # Se l'API rifiuta una richiesta segnata, quella conversazione non si segna più (vedi risposta).
+    # Voce riusabile: se fino al punto di Claude Code (l'ultimo messaggio) non resta nulla da piegare, la voce
+    # che questa richiesta scrive lì non cambierà più. Diventa P senza spendere il nostro punto, che così
+    # basta per rileggere il P di prima. Succede quando si piega a inizio turno.
+    cc = _segno_cc(messaggi)
+    riusabile = cc is not None and not any(ris[F:cc[0] + 1])
     presenti = nucleo.punti(body)
     dove = [len(nucleo.punti({p: body.get(p)})) for p in ("cache_control", "system", "tools", "messages")]
     esistenti, modello, segnati = len(presenti), (presenti[-1] if presenti else None), 0
-    if not asciutto and cfg["punti"] and F > 0 and not conv.get("senza_punti"):
+    if not asciutto and cfg["punti"] and F > 0 and modello and not conv.get("senza_punti"):
         liberi = PUNTI_MAX - esistenti
-        P = conv["P"] if conv["P"] is not None and conv["P"] < F - 1 else None
+        P = [conv["P"], None] if isinstance(conv["P"], int) else conv["P"]  # [messaggio, blocco]
+        if P is not None and (P[0] >= len(messaggi) or tuple(P) == cc):
+            P = None
         pos = lambda i: sum(car[:i + 1]) - sum(ris[:i + 1])  # caratteri piegati fino al messaggio i compreso
-        if P is None:
-            ordine = [F - 1]
+        f = [F - 1, None]
+        if riusabile:
+            ordine = [P] if P else []
+        elif P is None:
+            ordine = [f]
         elif not motivo:
             ordine = [P]
         else:
-            ordine = [P, F - 1] if pos(F - 1) < 2 * pos(P) else [F - 1, P]
-        for indice in ordine:
-            fatto = nucleo.segna(messaggi, indice, modello) if liberi > 0 and modello else None
+            ordine = [P, f] if pos(F - 1) < 2 * pos(P[0]) else [f, P]
+        for punto in ordine:
+            fatto = _segna(messaggi, punto, modello) if liberi > 0 else None
             if fatto:
                 liberi, segnati = liberi - fatto[1], segnati + fatto[1]
-                if indice == F - 1:
-                    conv["P"] = fatto[0]
+                if punto is f:
+                    conv["P"] = [fatto[0], None]
+        if riusabile:
+            conv["P"] = list(cc)
     conv["F"], conv["impronta"], conv["forza"], conv["t"] = F, impronta, False, adesso
     _salva(sessione)
     _segui(rec, sessione, conv, inviati)
@@ -205,6 +265,9 @@ def _create(rec, sessione, cfg, body):
     rec["fold"]["punti"], rec["fold"]["segnati"] = esistenti, segnati
     rec["fold"]["ttl"] = [str(c.get("ttl") or "5m")[:4] for c in presenti][:8]
     rec["fold"]["dove"] = dove  # punti già presenti: livello alto, sistema, tool, messaggi
+    rec["fold"]["P"] = conv["P"][0] if isinstance(conv["P"], list) else conv["P"]
+    if inizio is not None:
+        rec["fold"]["turno"] = True
     if azzerata:
         rec["fold"]["azzerata"] = True
     if asciutto:
@@ -225,15 +288,20 @@ def _continue(rec, sessione, cfg, body):
                                                  cfg["soglia"], cfg["thinking"])
     adesso = ora()
     F, k = conv["F"], conv["k"]
-    C = nucleo.coda(conv["car"], k, cfg["coda"])
+    # se il delta apre un turno si piegherebbe tutto ciò che lo precede; altrimenti ciò che sta prima della coda
+    inizio = _inizio_turno(messaggi) if cfg["turno"] else None
+    C = len(conv["car"]) - len(messaggi) if inizio is not None else nucleo.coda(conv["car"], k, cfg["coda"])
     risparmio = k * sum(conv["ris"][F:C])
     asciutto = not _reale(sessione, cfg)  # in asciutto l'API ha la versione intera: il contesto piegato si stima
     ctx = (conv["ctx"] or 0) - (k * sum(conv["ris"][:F]) if asciutto else 0)
-    provoca = (cfg["provoca"] and ctx >= cfg["alta"] and risparmio >= cfg["guadagno"]
+    soglie = (cfg["minimo"], cfg["guadagno_turno"]) if inizio is not None else (cfg["alta"], cfg["guadagno"])
+    provoca = (cfg["provoca"] and ctx >= soglie[0] and risparmio >= soglie[1]
                and (conv["t_provoca"] is None or adesso - conv["t_provoca"] >= cfg["pausa_provoca"]))
     if provoca:
         conv["t_provoca"] = adesso
         rec["fold"] = {"conv": conv["chiave"][:8], "provoca": True, "stima": int(ctx), "guadagno": int(risparmio)}
+        if inizio is not None:
+            rec["fold"]["turno"] = True
         if asciutto:
             rec["fold"]["asciutto"] = True
         else:

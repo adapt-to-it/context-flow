@@ -40,7 +40,7 @@ def conversazioni():
         if Q: yield M, Q
 
 
-def simula(convs, turno=False, tieni=0, coda=30000, alta=250000, G=20000, Gt=10000, freddo=3600, punti=1, provoca_turno=True):
+def simula(convs, turno=False, tieni=0, coda=30000, alta=250000, G=20000, Gt=10000, freddo=3600, punti=1, provoca_turno=True, minimo=0):
     e = dict(tolti=0, reale=0, sim=0, freddo=0, turno=0, turno404=0, mezzo=0, picchi=[0, 0], grandi=[0, 0, 0])
     for M, Q in convs:
         cc, cf, inizi = [0], [0], []
@@ -56,7 +56,7 @@ def simula(convs, turno=False, tieni=0, coda=30000, alta=250000, G=20000, Gt=100
                 Fx = inizi[k] if k >= 0 else 0
             g, tipo = cf[max(Fx, F)] - cf[F], None
             if g > 0 and pausa >= freddo: tipo = 'freddo'
-            elif primo and g >= Gt and (pausa >= 300 or provoca_turno): tipo = 'turno' if pausa >= 300 else 'turno404'
+            elif primo and g >= Gt and ctx - cf[F] >= minimo and (pausa >= 300 or provoca_turno): tipo = 'turno' if pausa >= 300 else 'turno404'
             elif g >= G and ctx - cf[F] >= alta: tipo = 'mezzo'
             if tipo:
                 voci = [(E, FE) for E, FE in voci if cf[min(Fx, E)] == cf[FE]]  # voci il cui testo non cambia

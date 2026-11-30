@@ -195,7 +195,7 @@ m.risposta(rec, b'{"type":"error","error":{"type":"invalid_request_error","messa
 F2 = rec["fold"]["F"]
 rec, out = manda(m, segnata(nuova))
 assert rec["fold"]["segnati"] == 0 and segni(out) == [len(nuova) - 1], "dopo un rifiuto la conversazione non si segna più"
-assert any(c.get("P") == F2 - 1 for c in json.load(open(os.path.join(BASE, "fold", S, "stato.json"))).values()), "il punto si salva"
+assert any(c.get("P") == [F2 - 1, None] for c in json.load(open(os.path.join(BASE, "fold", S, "stato.json"))).values()), "il punto si salva"
 
 # 14. un solo punto libero: si tiene il punto vecchio finché la frontiera nuova non vale il doppio
 quarta = [{"role": "user", "content": "quarta conversazione"}]
@@ -214,4 +214,42 @@ G3 = rec["fold"]["F"]
 assert G3 > 2 * G1 and segni(out) == [G3 - 1, len(quarta) - 1], (rec["fold"], segni(out), G1)
 rec, out = manda(m, segnata(quarta, sistema=2))
 assert rec["fold"]["motivo"] is None and segni(out) == [G3 - 1, len(quarta) - 1], (rec["fold"], segni(out))
+
+# 15. inizio turno: si piega fino al messaggio dell'utente, e il punto di Claude Code diventa quello da rileggere
+def imposta(passo, **voci):
+    json.dump(dict({"sessioni": [S], "coda": 3000, "alta": 10 ** 9, "guadagno": 1000, "guadagno_turno": 1000, "minimo": 5000}, **voci),
+              open(os.path.join(BASE, "fold.json"), "w"))
+    os.utime(os.path.join(BASE, "fold.json"), (adesso[0] + passo, adesso[0] + passo))
+
+
+def turno(testo):
+    return [{"role": "assistant", "content": [{"type": "text", "text": "fatto"}]}, {"role": "user", "content": [{"type": "text", "text": testo}]}]
+
+
+imposta(2)
+quinta = turno("quinta conversazione")[1:]
+for i in range(600, 606): quinta += coppia(i)
+quinta += turno("secondo turno")
+rec, out = manda(m, segnata(quinta, sistema=2))
+T1, dopo = len(quinta) - 1, json.loads(out)["messages"]
+assert rec["fold"]["motivo"] == "turno" and rec["fold"]["F"] == T1 and rec["fold"]["P"] == T1 and rec["fold"]["turno"], rec["fold"]
+assert segni(out) == [T1] and rec["fold"]["segnati"] == 0 and "context-flow" in dopo[T1 - 2]["content"][0]["content"], segni(out)
+rispondi(m, rec, 30, out)
+delta = coppia(606, 3); quinta += delta
+p = corpo(delta[1:], ident(30)); rec, out = manda(m, p)
+assert out is None and "fold" not in rec, "a metà turno sotto la soglia alta non si provoca"
+rispondi(m, rec, 31, p, ctx=9000)
+quinta += turno("terzo turno")
+rec, out = manda(m, corpo(quinta[-1:], ident(31)))
+assert out is not None and rec["fold"]["provoca"] and rec["fold"]["turno"], rec.get("fold")
+quinta[T1]["content"] = "secondo turno"  # Claude Code può rimandare a stringa il messaggio che aveva segnato
+rec, out = manda(m, segnata(quinta, sistema=2))
+T2, dopo = len(quinta) - 1, json.loads(out)["messages"]
+assert rec["fold"]["motivo"] == "provocato" and rec["fold"]["F"] == T2 and rec["fold"]["P"] == T2, rec["fold"]
+assert segni(out) == [T1, T2] and rec["fold"]["segnati"] == 1, (segni(out), rec["fold"])
+assert dopo[T1]["content"] == [{"type": "text", "text": "secondo turno", "cache_control": CC}], dopo[T1]
+imposta(3, minimo=10 ** 9)
+quinta += coppia(609, 3) + turno("quarto turno")
+rec, out = manda(m, segnata(quinta, sistema=2))
+assert rec["fold"]["motivo"] is None and rec["fold"]["F"] == T2 and segni(out) == [T2, len(quinta) - 1], (rec["fold"], segni(out))
 print("fold in servizio: ok")

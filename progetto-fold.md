@@ -278,6 +278,29 @@ Taratura del modello: 0,4 token per carattere; al picco i risultati piegabili to
 contro 69k); i thinking nei transcript sono di più di quelli inviati (76k contro 53k), contati al 70%.
 Come sempre, dopo una compattazione reale il transcript non dice come sarebbe cresciuto il contesto.
 
+### Frontiera a inizio turno: in servizio e provata dal vivo (30 novembre 2026, 13:52–13:59)
+
+`proxy/fold.py` ora riconosce l'apertura di un turno (l'ultimo messaggio è dell'utente e non porta risultati
+dei tool) e lì piega tutto fino a quel messaggio. Voci nuove di `fold.json`: `turno` (vero), `guadagno_turno`
+(20k), `minimo` (150k di contesto stimato: sotto non si piega a inizio turno; nel simulatore costa 0,2 punti
+e toglie qualche 404). A metà turno resta la regola di prima. Quando fino al punto di Claude Code non resta
+nulla da piegare, quel punto diventa il nostro `P` senza spendere il punto libero.
+
+| Ora | Cosa | Letti dalla cache | Riscritti |
+| --- | --- | --- | --- |
+| 13:47 | Primo avanzamento a caldo spontaneo (regola vecchia, con il nostro punto) | 207k | 60k |
+| 13:57 | Apertura di turno dopo una pausa: `create`, motivo `turno` | 207k | 68k |
+| 13:59 | Apertura di turno a thread vivo: 404 provocato, poi `create` | 275k | 3k |
+
+La riga delle 13:59 è la verifica che mancava: i 275.354 token letti sono esattamente la voce scritta dal
+punto di Claude Code nel `create` delle 13:57 (207.346 + 68.008). Si rilegge mettendo il nostro punto nello
+stesso posto, e si riscrive solo il turno appena piegato. Senza: 49k letti e 165k riscritti.
+
+Per la prova `guadagno_turno` era a 3k, poi rimesso al predefinito. Limiti visti: la stima del contesto
+dopo il fold è bassa del 12% (246k stimati, 275k veri), perché il testo piegato ha più token per carattere;
+le soglie lavorano su quella stima. E in questa sessione, con quasi tutto il piegabile già piegato, il
+contesto è a 278k: il fold senza modello qui ha finito il suo margine.
+
 ## 3. Cosa ha detto l'esperimento
 
 Fatto il 25 novembre 2026 con una seconda istanza del proxy sulla porta 47822 (`proxy/prova_fold.py`) e

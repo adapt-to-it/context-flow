@@ -14,6 +14,9 @@ PREDEFINITI = {
     "alta": 250000,        # a caldo si avanza quando il contesto stimato arriva qui
     "guadagno": 20000,     # a caldo (anche provocato) si avanza solo se libera almeno questi token
     "freddo": 3600,        # secondi di pausa oltre i quali avanzare non costa cache
+    "turno": True,         # alla prima richiesta di un turno piega tutto fino al messaggio dell'utente (coda zero)
+    "guadagno_turno": 20000,  # ... solo se libera almeno questi token
+    "minimo": 150000,      # ... e solo se il contesto stimato arriva qui
     "provoca": True,       # guasta il previous_message_id di un continue sopra `alta`: l'API risponde 404
     "pausa_provoca": 600,  # secondi minimi tra due 404 provocati nella stessa conversazione
     "thinking": True,      # toglie i thinking prima della frontiera
