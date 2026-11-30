@@ -433,6 +433,20 @@ Non provati dal vivo: un turno chiuso con più di 18 blocchi tra i due punti (la
 prossimo avanzamento a freddo), e l'effetto sul picco di una conversazione tipica, che lo studio stima fino a
 60k. Provato con `guadagno_turno` abbassato a 100: con la soglia normale di 20k qui non sarebbe scattato.
 
+### Fold vero su tutte le sessioni (30 novembre 2026, 17:49)
+
+Per decisione dell'utente, per avere log di uso reale: `fold.json` è `{"sessioni": ["*"], "livello2_turno": true}`.
+Il fold vero e la chiusura del penultimo turno a inizio turno valgono per ogni sessione che passa dal proxy,
+con le soglie predefinite. All'attivazione le altre sessioni attive erano tre (212k, 162k, 141k token).
+
+Da aspettarsi: il primo fold di ogni conversazione già avviata riscrive in cache quasi tutto il contesto, una
+volta sola, se non arriva dopo una pausa di oltre un'ora. Da guardare nei log: `fold_error`, `rifiutata`
+(l'API ha rifiutato una richiesta modificata e il proxy ha rimandato l'originale), `azzerata`, e nell'app le
+richieste di permesso quando un modello rilegge un originale da un progetto diverso da questo.
+
+Per tornare a una sola sessione: `{"sessioni": ["<id sessione>"], "asciutto": true}`.
+Per fermare tutto: `touch ~/.claude/context-flow/fold-spento`.
+
 ## 3. Cosa ha detto l'esperimento
 
 Fatto il 25 novembre 2026 con una seconda istanza del proxy sulla porta 47822 (`proxy/prova_fold.py`) e
