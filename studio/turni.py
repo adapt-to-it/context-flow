@@ -5,6 +5,7 @@ punti liberi per rileggerne una e, se avanzano, per scriverne una alla frontiera
 Token dai caratteri a K fisso; tool e prompt valgono BASE. Uso: python3 turni.py [giorni=6]"""
 import bisect, datetime, glob, json, os, sys, time
 K, BASE, W, INF = 0.4, 45000, 2.0, float('inf')
+NOTA2 = 300  # caratteri della nota che sostituisce i passi intermedi di un turno piegato al secondo livello
 TH = 0.7  # quota dei thinking del transcript che arriva all'API: al picco il proxy ne misura 53k, il transcript 76k
 GIORNI = float(sys.argv[1]) if len(sys.argv) > 1 else 6
 
@@ -20,13 +21,16 @@ def conversazioni():
             if r.get('isSidechain') or r.get('type') not in ('user', 'assistant') or 'timestamp' not in r: continue
             m = r.get('message') or {}; c = m.get('content')
             B = [b for b in (c if isinstance(c, list) else [{'type': 'text', 'text': c or ''}]) if isinstance(b, dict)]
-            car = fold = 0
+            car = fold = txt = inp = small = stub = 0
             for b in B:
                 if b.get('type') == 'tool_result':
                     x = b.get('content'); n = len(x) if isinstance(x, str) else sum(len(y.get('text', '')) for y in x or [] if isinstance(y, dict))
                     fold += n - 370 if n > 800 else 0
+                    if n > 800: stub += 370
+                    else: small += n
                 elif b.get('type') == 'thinking': n = TH * (len(b.get('thinking', '')) + len(b.get('signature', ''))); fold += n
-                else: n = len(json.dumps(b.get('input', {}))) if b.get('type') == 'tool_use' else len(b.get('text', ''))
+                elif b.get('type') == 'tool_use': n = len(json.dumps(b.get('input', {}))); inp += n
+                else: n = len(b.get('text', '')); txt += n
                 car += n
             if r['type'] == 'assistant' and m.get('id') not in visti:
                 visti.add(m.get('id')); u = m.get('usage') or {}
@@ -36,17 +40,29 @@ def conversazioni():
                     yield M, Q
                     M, Q = [], []
                 if rd + wr: Q.append((t, len(M), rd, wr, 0.025 if 'fable' in (m.get('model') or '') else 0.05)); prima = rd + wr
-            M.append((car, fold, r['type'] == 'user' and not r.get('isMeta') and not any(b.get('type') == 'tool_result' for b in B)))
+            M.append((car, fold, r['type'] == 'user' and not r.get('isMeta') and not any(b.get('type') == 'tool_result' for b in B), (txt, inp, small, stub), r['type']))
         if Q: yield M, Q
 
 
-def simula(convs, turno=False, tieni=0, coda=30000, alta=250000, G=20000, Gt=10000, freddo=3600, punti=1, provoca_turno=True, minimo=0):
-    e = dict(tolti=0, reale=0, sim=0, freddo=0, turno=0, turno404=0, mezzo=0, picchi=[0, 0], grandi=[0, 0, 0])
+def simula(convs, turno=False, tieni=0, coda=30000, alta=250000, G=20000, Gt=10000, freddo=3600, punti=1, provoca_turno=True, minimo=0,
+           tieni2=None, testo2=True):
+    """tieni2: a freddo piega al secondo livello i turni chiusi, tranne gli ultimi tieni2. Di ogni turno restano il messaggio
+    dell'utente e l'ultimo dell'assistente; chiamate, risultati piccoli e sostituti vanno in un file (una nota di NOTA2
+    caratteri). Con testo2 va via anche il testo intermedio."""
+    e = dict(tolti=0, tolti2=0, reale=0, sim=0, freddo=0, freddo2=0, turno=0, turno404=0, mezzo=0, picchi=[0, 0], grandi=[0, 0, 0], cime=[])
     for M, Q in convs:
-        cc, cf, inizi = [0], [0], []
-        for i, (car, fold, ini) in enumerate(M):
-            cc.append(cc[-1] + K * car); cf.append(cf[-1] + K * fold); inizi += [i] if ini else []
-        F, voci, t0, pr, ps = 0, [], None, 0, 0
+        cc, cf, c2, inizi, fine, cur = [0], [0], [0], [], {}, None
+        for i, m in enumerate(M):
+            if m[2]: inizi.append(i)
+            elif m[4] == 'assistant' and inizi: fine[inizi[-1]] = i  # ultimo messaggio dell'assistente del turno
+        for i, (car, fold, ini, (txt, inp, small, stub), role) in enumerate(M):
+            cc.append(cc[-1] + K * car); cf.append(cf[-1] + K * fold)
+            if ini: cur, nota = i, NOTA2
+            via = 0
+            if cur is not None and not ini and fine.get(cur) != i:
+                via, nota = inp + small + stub + (txt if testo2 else 0) - nota, 0
+            c2.append(c2[-1] + K * via)
+        F, F2, voci, t0, pr, ps = 0, 0, [], None, 0, 0
         for t, j, rd, wr, wl in Q:
             ctx, pausa, t0 = rd + wr, (t - t0 if t0 else 0), t
             primo = turno and j > 0 and M[j - 1][2]
@@ -55,20 +71,26 @@ def simula(convs, turno=False, tieni=0, coda=30000, alta=250000, G=20000, Gt=100
                 k = bisect.bisect_right(inizi, j - 1) - 1 - tieni
                 Fx = inizi[k] if k >= 0 else 0
             g, tipo = cf[max(Fx, F)] - cf[F], None
-            if g > 0 and pausa >= freddo: tipo = 'freddo'
-            elif primo and g >= Gt and ctx - cf[F] >= minimo and (pausa >= 300 or provoca_turno): tipo = 'turno' if pausa >= 300 else 'turno404'
-            elif g >= G and ctx - cf[F] >= alta: tipo = 'mezzo'
+            k2 = bisect.bisect_right(inizi, j - 1) - 1 - tieni2 if tieni2 is not None and pausa >= freddo else -1
+            n2 = inizi[k2] if k2 >= 0 and inizi[k2] > F2 and c2[inizi[k2]] > c2[F2] else None
+            if (g > 0 or n2) and pausa >= freddo: tipo = 'freddo'
+            elif primo and g >= Gt and ctx - cf[F] - c2[F2] >= minimo and (pausa >= 300 or provoca_turno): tipo = 'turno' if pausa >= 300 else 'turno404'
+            elif g >= G and ctx - cf[F] - c2[F2] >= alta: tipo = 'mezzo'
             if tipo:
+                Fx = max(Fx, F)
+                if n2: e['tolti2'] += c2[n2] - c2[F2]; e['freddo2'] += 1; F2, voci, Fx = n2, [], max(Fx, n2)
                 voci = [(E, FE) for E, FE in voci if cf[min(Fx, E)] == cf[FE]]  # voci il cui testo non cambia
-                letti = max(0, min([rd, ctx - cf[Fx]] + [ctx - (cc[j] - cc[E]) - cf[FE] for E, FE in voci[-1:]] + ([] if voci else [BASE])))
+                letti = max(0, min([rd, ctx - cf[Fx] - c2[F2]] + [ctx - (cc[j] - cc[E]) - cf[FE] - c2[min(F2, E)] for E, FE in voci[-1:]] + ([] if voci else [BASE])))
                 voci = sorted(voci + [(j, Fx)] + ([(Fx, Fx)] if punti >= 2 or not voci else []))
-                F = Fx; e[tipo] += 1; e['tolti'] += g
+                e['tolti'] += cf[Fx] - cf[F]; F = Fx; e[tipo] += 1
             else:
-                letti = rd - cf[F] * min(1, rd / max(1, ctx - (cc[j] - cc[F])))
-            e['reale'] += wl * rd + W * wr; e['sim'] += wl * letti + W * (ctx - cf[F] - letti)
-            pr, ps = max(pr, ctx), max(ps, ctx - cf[F])
-            if ctx >= 200000: e['grandi'] = [a + b for a, b in zip(e['grandi'], (1, ctx, ctx - cf[F]))]
+                letti = rd - (cf[F] + c2[F2]) * min(1, rd / max(1, ctx - (cc[j] - cc[F])))
+            dopo = ctx - cf[F] - c2[F2]
+            e['reale'] += wl * rd + W * wr; e['sim'] += wl * letti + W * (dopo - letti)
+            pr, ps = max(pr, ctx), max(ps, dopo)
+            if ctx >= 200000: e['grandi'] = [a + b for a, b in zip(e['grandi'], (1, ctx, dopo))]
         e['picchi'] = [e['picchi'][0] + (pr >= 360000), e['picchi'][1] + (ps >= 360000)]
+        e['cime'].append((pr, ps))
     return e
 
 

@@ -37,7 +37,8 @@ for r, o, ctx in rows:
     k = ctx / chars; ratios.append(k)
     kinds['prompt di sistema'] += o['sistema']; kinds['definizioni dei tool'] += o['tool']
     for name, n in o['tipi'].items(): kinds[name] += n
-    for name, (n, c, rp) in (o.get('sistema_tipi') or {}).items():
+    for name, v in (o.get('sistema_tipi') or {}).items():
+        n, c, rp = v[:3]
         e = sysk.setdefault(name, [0, 0, 0]); e[0] += n; e[1] += c; e[2] += rp
     if ctx < MIN_CTX: continue
     big.append(piega(r, o, ctx, k))

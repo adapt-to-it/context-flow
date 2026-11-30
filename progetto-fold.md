@@ -301,6 +301,61 @@ dopo il fold è bassa del 12% (246k stimati, 275k veri), perché il testo piegat
 le soglie lavorano su quella stima. E in questa sessione, con quasi tutto il piegabile già piegato, il
 contesto è a 278k: il fold senza modello qui ha finito il suo margine.
 
+### Studio: cosa resta dopo il fold, e il secondo livello (30 novembre 2026)
+
+**Messaggi di sistema.** Nelle 107 richieste oltre 250k pesano il 18% del contesto (circa 55k token) e
+stanno per l'80% nel primo decimo dei messaggi. Non sono promemoria sparsi: sono quasi tutti il blocco
+d'avvio che Claude Code mette in testa alla conversazione.
+
+| Cosa c'è dentro | Peso | Si può togliere senza modello? |
+| --- | --- | --- |
+| Blocco d'avvio: elenco dei tool differiti (10k token), delle skill (13k), degli agenti (4k), istruzioni e memoria (4k), skill già invocate (8k, solo dopo una compattazione) | circa 40k | No: dice al modello cosa può usare |
+| Promemoria brevi ripetuti identici (stile di risposta, "l'utente non ti sente da un po'"): 90–130 per conversazione | circa 5k | Sì: basta l'ultima copia |
+| File ripristinati dopo una compattazione | circa 3k | Sì: sono risultati dei tool, si piegano con il puntatore |
+| Annunci di tool, ambiente, hook, altro | circa 7k | Solo in parte, e riga per riga: rischioso |
+
+Quindi dai messaggi di sistema escono circa 8k token, non 60k. Il blocco d'avvio più le definizioni dei
+tool (29k in questa sessione) fanno il pavimento, e dipendono da quanti plugin, connettori e skill sono
+attivi: lì la leva è la configurazione, non il fold. La misura fine è in servizio dal 30 novembre
+(`sistema_tipi` con doppi esatti, blocchi grandi, recenti; anche i `<system-reminder>` di ruolo `user`).
+
+**Cosa resta dei turni vecchi dopo il primo livello** (60 picchi oltre 350k, mediane, prima del turno in
+corso: 9 turni, 336 passi):
+
+| Cosa | Token |
+| --- | --- |
+| Input dei tool (comandi, file scritti) | 41k, di cui 18k in 12 input oltre 2.000 caratteri (Bash 46%, Write 24%) |
+| Risultati piccoli, sotto la soglia | 7k |
+| Sostituti dei risultati piegati (47) | 7k |
+| Testo intermedio | 4k |
+| Messaggi dell'utente e risposte finali | 6k |
+
+**Secondo livello:** di un turno chiuso restano il messaggio dell'utente e la risposta finale; i passi
+intermedi vanno in un file con una nota. Rigiocato in `studio/turni.py`:
+
+| Politica | Costo | Contesto medio oltre 200k | Cima simulata dei tratti compattati |
+| --- | --- | --- | --- |
+| Primo livello (in servizio) | 97,0% | 208k | mediana 255k, massima 325k |
+| + secondo livello a freddo, tiene l'ultimo turno | 93,1% | 199k | mediana 249k, massima 325k |
+| + secondo livello a ogni pausa oltre 5 minuti | 112,0% | 185k | mediana 247k, massima 319k |
+
+- **A freddo ha senso per il costo e non per il picco.** Costa 4 punti in meno, perché a freddo si
+  riscrive comunque tutto e ciò che si toglie non si rilegge più. Ma chi arriva alla compattazione ci
+  arriva in tratti senza pause di un'ora: lì il secondo livello a freddo non passa mai.
+- **A caldo così com'è non conviene:** cambia testo prima della voce di cache e fa riscrivere tutto.
+- **Meno richiesti:** il proxy vede le riletture (sono `Read` su `originali/`). In questa sessione 50
+  originali salvati, 4 riletti, tutti per prova o su richiesta. Quasi tutti sono quindi "poco richiesti",
+  e i sostituti pesano solo 7k: il criterio che conta è l'età del turno. La rilettura recente serve come
+  freno: non chiudere un turno di cui si è appena riletto un originale.
+- **Non provato:** che l'API accetti una cronologia con coppie chiamata–risultato tolte. L'esperimento del
+  25 novembre ha provato solo risultati piegati e thinking tolti.
+
+**Ordine proposto.** (1) Piegare nel primo livello gli input dei tool oltre 2.000 caratteri: 18k al picco,
+stesso meccanismo, va provato che l'API accetti l'input accorciato. (2) Promemoria doppi e file ripristinati:
+8k. (3) Secondo livello a freddo. (4) Solo dopo, il secondo livello a inizio turno sul penultimo turno, che
+è l'unico che sposterebbe il picco (fino a 60k): dipende da come la cache ritrova una voce pochi blocchi
+prima del punto, cosa che non ho verificato.
+
 ## 3. Cosa ha detto l'esperimento
 
 Fatto il 25 novembre 2026 con una seconda istanza del proxy sulla porta 47822 (`proxy/prova_fold.py`) e
