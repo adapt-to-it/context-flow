@@ -206,7 +206,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 return log(rec)
             hdrs = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
             hdrs["Accept-Encoding"] = "identity"
-            sent = raw
+            sent, originali = raw, hdrs
             if PIEGA:  # il modulo vede solo il corpo; se sbaglia parte l'originale
                 try:
                     new = PIEGA.richiesta(rec, gzip.decompress(raw) if self.headers.get("content-encoding") == "gzip" else raw)
@@ -217,6 +217,20 @@ class H(http.server.BaseHTTPRequestHandler):
             conn, r, rec["reused"], failed = upstream(self.command, self.path, sent or None, hdrs)
             if failed:
                 rec["retried"] = failed
+            if sent is not raw and r.status == 400:
+                # L'API ha rifiutato la richiesta modificata: riparte l'originale e il client non se ne accorge.
+                # Se l'originale passa, la colpa era della modifica: il modulo smette di piegare quella conversazione.
+                try:
+                    rec["fold_rifiuto"] = str((json.loads(r.read(20000)).get("error") or {}).get("message", ""))[:200]
+                except Exception:
+                    rec["fold_rifiuto"] = ""
+                conn.close()
+                conn, r, rec["reused"], failed = upstream(self.command, self.path, raw or None, originali)
+                if r.status != 400 and hasattr(PIEGA, "rifiutata"):
+                    try:
+                        PIEGA.rifiutata(rec)
+                    except Exception as e:
+                        rec["fold_error"] = f"{type(e).__name__}: {e}"[:200]
         except Exception as e:
             rec.update(status=502, error=type(e).__name__)
             self.send_error(502, "context-flow: API non raggiungibile")

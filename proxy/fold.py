@@ -39,7 +39,7 @@ def ora():
 
 def _conv(chiave, F=0, impronta=None, k=K_INIZIALE, t=None):
     return {"chiave": chiave, "F": F, "impronta": impronta, "k": k, "t": t, "ctx": None, "car": [], "ris": [],
-            "forza": False, "t_provoca": None, "P": None}
+            "forza": False, "t_provoca": None, "P": None, "rotta": False}
 
 
 def _impostazioni():
@@ -89,6 +89,7 @@ def _convs(sessione):
         for chiave, s in dati.items():
             convs[chiave] = _conv(chiave, F=s["F"], impronta=s["impronta"], k=s["k"], t=s["t"])
             convs[chiave]["P"] = s.get("P")
+            convs[chiave]["rotta"] = bool(s.get("rotta"))
         _sessioni[sessione] = convs
     return _sessioni[sessione]
 
@@ -97,7 +98,7 @@ def _salva(sessione):
     # con _lock tenuto: scrittura atomica, cartella 700
     cartella = _cartella(sessione)
     os.makedirs(cartella, mode=0o700, exist_ok=True)
-    dati = {c: {"F": v["F"], "impronta": v["impronta"], "k": v["k"], "t": v["t"], "P": v["P"]}
+    dati = {c: {"F": v["F"], "impronta": v["impronta"], "k": v["k"], "t": v["t"], "P": v["P"], "rotta": v.get("rotta", False)}
             for c, v in _sessioni[sessione].items()}
     percorso = os.path.join(cartella, "stato.json")
     tmp = percorso + ".tmp"
@@ -127,6 +128,11 @@ def _bytes(body):
 def _id_guasto(msg_id):
     # ultimi 6 caratteri → 000000 (111111 se già così): l'API non trova il messaggio e risponde 404
     return msg_id[:-6] + ("111111" if msg_id[-6:] == "000000" else "000000")
+
+
+def _piu(cfg):
+    # cosa si piega oltre a risultati e thinking
+    return {k: cfg[k] for k in ("input", "doppi", "ripristinati")}
 
 
 def _inizio_turno(messaggi):
@@ -185,8 +191,11 @@ def _create(rec, sessione, cfg, body):
     conv = convs.get(chiave)
     if conv is None:
         conv = convs[chiave] = _conv(chiave)
+    if conv.get("rotta"):  # l'API ha rifiutato una richiesta piegata di questa conversazione: passa com'è
+        rec["fold"] = {"conv": chiave[:8], "rotta": True}
+        return None
     conv["car"] = car
-    conv["ris"] = nucleo.risparmi(messaggi, cartella, soglia, thinking)
+    conv["ris"] = nucleo.risparmi(messaggi, cartella, soglia, thinking, _piu(cfg))
     ris, F, k = conv["ris"], conv["F"], conv["k"]
     azzerata = F > len(messaggi) or (F > 0 and nucleo.impronta(messaggi[F - 1]) != conv["impronta"])
     if azzerata:  # cronologia riscritta (o due conversazioni con lo stesso primo messaggio): si riparte da zero
@@ -214,7 +223,7 @@ def _create(rec, sessione, cfg, body):
     impronta = nucleo.impronta(messaggi[F - 1]) if F > 0 else None
     asciutto = not _reale(sessione, cfg)  # in asciutto non si piega e non si scrive: si conta soltanto
     piegato = ({"tolti": sum(ris[:F]), "blocchi": None, "thinking": None} if asciutto
-               else nucleo.piega(messaggi, F, cartella, soglia, thinking))
+               else nucleo.piega(messaggi, F, cartella, soglia, thinking, _piu(cfg)))
     tolti = piegato["tolti"]
     dopo = fissi + sum(car) - tolti
     inviati = fissi + sum(car) if asciutto else dopo
@@ -264,6 +273,9 @@ def _create(rec, sessione, cfg, body):
                    "thinking": piegato["thinking"], "stima": int(k * dopo), "ms": round((ora() - t0) * 1000, 1)}
     rec["fold"]["punti"], rec["fold"]["segnati"] = esistenti, segnati
     rec["fold"]["ttl"] = [str(c.get("ttl") or "5m")[:4] for c in presenti][:8]
+    for voce in ("input", "doppi", "ripristinati"):
+        if piegato.get(voce):
+            rec["fold"][voce] = piegato[voce]
     rec["fold"]["dove"] = dove  # punti già presenti: livello alto, sistema, tool, messaggi
     rec["fold"]["P"] = conv["P"][0] if isinstance(conv["P"], list) else conv["P"]
     if inizio is not None:
@@ -285,7 +297,7 @@ def _continue(rec, sessione, cfg, body):
     messaggi = body.get("messages") or []
     conv["car"] = conv["car"] + [p[1] for p in ombra.misura(body)["profilo"]]
     conv["ris"] = conv["ris"] + nucleo.risparmi(messaggi, os.path.join(_cartella(sessione), "originali"),
-                                                 cfg["soglia"], cfg["thinking"])
+                                                 cfg["soglia"], cfg["thinking"], _piu(cfg))
     adesso = ora()
     F, k = conv["F"], conv["k"]
     # se il delta apre un turno si piegherebbe tutto ciò che lo precede; altrimenti ciò che sta prima della coda
@@ -295,7 +307,7 @@ def _continue(rec, sessione, cfg, body):
     asciutto = not _reale(sessione, cfg)  # in asciutto l'API ha la versione intera: il contesto piegato si stima
     ctx = (conv["ctx"] or 0) - (k * sum(conv["ris"][:F]) if asciutto else 0)
     soglie = (cfg["minimo"], cfg["guadagno_turno"]) if inizio is not None else (cfg["alta"], cfg["guadagno"])
-    provoca = (cfg["provoca"] and ctx >= soglie[0] and risparmio >= soglie[1]
+    provoca = (cfg["provoca"] and not conv.get("rotta") and ctx >= soglie[0] and risparmio >= soglie[1]
                and (conv["t_provoca"] is None or adesso - conv["t_provoca"] >= cfg["pausa_provoca"]))
     if provoca:
         conv["t_provoca"] = adesso
@@ -331,6 +343,18 @@ def richiesta(rec, plain):
         if tipo == "continue":
             return _continue(rec, sessione, cfg, body)
     return None
+
+
+def rifiutata(rec):
+    """Chiamata da passante.py quando l'API ha rifiutato (400) la richiesta modificata e poi accettato l'originale:
+    in quella conversazione il fold si ferma, finché non si toglie "rotta" da stato.json."""
+    with _lock:
+        seguita = _seguite.pop(id(rec), None)
+        if isinstance(rec.get("fold"), dict):
+            rec["fold"]["rifiutata"] = True
+        if seguita:
+            seguita["conv"]["rotta"] = True
+            _salva(seguita["sessione"])
 
 
 def risposta(rec, chunk):

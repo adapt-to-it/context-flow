@@ -356,6 +356,33 @@ stesso meccanismo, va provato che l'API accetti l'input accorciato. (2) Promemor
 è l'unico che sposterebbe il picco (fino a 60k): dipende da come la cache ritrova una voce pochi blocchi
 prima del punto, cosa che non ho verificato.
 
+### Input dei tool, promemoria doppi, file ripristinati (30 novembre 2026, sera)
+
+Tre pieghe in più nel primo livello, tutte prima della frontiera (`proxy/fold_nucleo.py`, argomento `piu`):
+
+- **Input dei tool** oltre 2.000 caratteri (`soglia_input`): ogni stringa di primo livello diventa inizio di 200
+  caratteri più il puntatore a `originali/<tool_use_id>.input.json`, che tiene l'input intero in JSON.
+- **Promemoria doppi:** nei messaggi di ruolo `system` un testo identico a uno già comparso si toglie; restano
+  la prima copia, i blocchi con un punto di cache e le testate dei turni.
+- **File ripristinati** dopo una compattazione: piegati come i risultati, in `originali/r_<impronta>.txt`.
+
+`passante.py` ha ora una rete in più: se l'API risponde 400 a una richiesta che il modulo ha modificato,
+rimanda subito l'originale (`ritento` nel log) e il fold smette di toccare quella conversazione. Provato solo
+con un'API finta (`proxy/prova_ritento.py`): dal vivo non è mai servito.
+
+Dal vivo su questa sessione, alle 15:32: accettato con 200, 35 input e 4 file ripristinati piegati, 120
+promemoria tolti. Il contesto è passato da 345k a 248k. Una parte è il fold ordinario del turno appena chiuso:
+alle pieghe nuove vanno tra 65k e 95k, quasi tutti input (161k caratteri di originali: questa sessione è fatta
+di comandi lunghi, lo studio stimava 18k al picco per una conversazione tipica). Prima di questa aggiunta la
+sessione stava a 315k anche subito dopo un fold, ed era arrivata a 345k, a 22k dalla soglia di compattazione.
+
+Costo, una volta sola: la forma dei messaggi vecchi cambia dall'inizio, quindi 199k token riscritti e 49k
+letti; la richiesta dopo ne legge 248k. Succede a ogni conversazione già piegata la prima volta che incontra
+le pieghe nuove.
+
+Da tenere d'occhio: il modello vede i propri comandi vecchi troncati con una nota. Se cominciasse a scrivere
+comandi troncati o a copiare la nota, la piega degli input va spenta (`"soglia_input": 0` in `fold.json`).
+
 ## 3. Cosa ha detto l'esperimento
 
 Fatto il 25 novembre 2026 con una seconda istanza del proxy sulla porta 47822 (`proxy/prova_fold.py`) e

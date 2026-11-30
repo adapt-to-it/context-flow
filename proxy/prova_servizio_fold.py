@@ -252,4 +252,39 @@ imposta(3, minimo=10 ** 9)
 quinta += coppia(609, 3) + turno("quarto turno")
 rec, out = manda(m, segnata(quinta, sistema=2))
 assert rec["fold"]["motivo"] is None and rec["fold"]["F"] == T2 and segni(out) == [T2, len(quinta) - 1], (rec["fold"], segni(out))
+
+# 16. input dei tool grandi e promemoria doppi: si piegano, e la testata del turno resta intatta per la cache
+imposta(4)
+R = "Concise output style is active."
+
+
+def passo(i):
+    """Una coppia con un comando lungo, e un promemoria dopo il risultato."""
+    a, u = coppia(i)
+    a["content"][-1]["input"] = {"command": "echo " + "x" * 6000, "description": "d"}
+    return [a, u, {"role": "system", "content": R}]
+
+
+sesta = turno("sesta conversazione")[1:] + [{"role": "system", "content": R}]
+for i in range(700, 705): sesta += passo(i)
+sesta += turno("secondo turno") + [{"role": "system", "content": [{"type": "text", "text": R}]}]
+rec, out = manda(m, segnata(sesta, sistema=2))
+T, dopo = len(sesta) - 2, json.loads(out)["messages"]
+assert rec["fold"]["motivo"] == "turno" and rec["fold"]["F"] == T and rec["fold"]["P"] == T + 1, rec["fold"]
+assert rec["fold"]["input"] == 5 and rec["fold"]["doppi"] == 5 and segni(out) == [T + 1] and rec["fold"]["segnati"] == 0, (rec["fold"], segni(out))
+assert "context-flow" in dopo[2]["content"][-1]["input"]["command"] and len(dopo[2]["content"][-1]["input"]["command"]) < 700
+assert dopo[1]["content"] == R and dopo[4]["content"] == "…" and dopo[T + 1]["content"] == [{"type": "text", "text": R, "cache_control": CC}]
+assert json.load(open(os.path.join(BASE, "fold", S, "originali", "toolu_700.input.json")))["command"] == "echo " + "x" * 6000
+
+# 17. l'API rifiuta la richiesta piegata: passante.py rimanda l'originale e quella conversazione non si piega più
+rec, out = manda(m, segnata(sesta, sistema=2))
+assert out is not None
+m.rifiutata(rec)
+assert rec["fold"]["rifiutata"] is True
+rec, out = manda(m, segnata(sesta, sistema=2))
+assert out is None and rec["fold"] == {"conv": rec["fold"]["conv"], "rotta": True}, rec["fold"]
+rec, out = manda(carica(), segnata(sesta, sistema=2))
+assert out is None and rec["fold"].get("rotta"), "il blocco sopravvive al riavvio"
+rec, out = manda(m, segnata(quinta, sistema=2))
+assert out is not None and "rotta" not in rec["fold"], "le altre conversazioni continuano"
 print("fold in servizio: ok")

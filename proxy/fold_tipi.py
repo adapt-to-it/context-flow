@@ -4,6 +4,12 @@ import re
 INIZIO = 200  # caratteri dell'originale che restano in testa al sostituto
 NOTA = ("\n[context-flow: risultato piegato, {n} caratteri in tutto. "
         "L'originale intero è nel file {path}: rileggilo con Read se ti serve.]")
+NOTA_INPUT = "\n[context-flow: input piegato, {n} caratteri in tutto. L'originale intero è nel file {path}.]"
+SEGNO = "…"  # ciò che resta di un messaggio di sistema fatto solo di promemoria già visti
+# promemoria che Claude Code ripete identici: ne basta una copia (restano la prima e quelle in testa ai turni).
+# Mai gli annunci che cambiano uno stato.
+RIPETIBILE = re.compile(r"output style is active|hasn't heard from you")
+RIPRISTINATO = re.compile(r"Result of calling the \w+ tool")  # file rimessi nel contesto dopo una compattazione
 ID_VALIDO = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")  # tool_use_id e sessioni usati come nomi di file
 
 # fold.json nella cartella di base sovrascrive queste voci; le soglie sono in token
@@ -21,6 +27,9 @@ PREDEFINITI = {
     "pausa_provoca": 600,  # secondi minimi tra due 404 provocati nella stessa conversazione
     "thinking": True,      # toglie i thinking prima della frontiera
     "punti": True,         # segna la frontiera con un punto di cache, se la richiesta ne ha di liberi
+    "input": 2000,         # caratteri oltre i quali l'input di un tool si piega; 0 = mai
+    "doppi": True,         # toglie i promemoria identici a uno già visto (fuori dalla testata dei turni)
+    "ripristinati": True,  # piega i file rimessi nel contesto dopo una compattazione
     "soglia": 800,         # caratteri oltre i quali un risultato dei tool si piega
 }
 PUNTI_MAX = 4  # punti di cache (cache_control) che l'API accetta in una richiesta

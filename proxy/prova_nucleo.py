@@ -1,5 +1,5 @@
 """Prova di accettazione di proxy/fold_nucleo.py. Uso: python3 proxy/prova_nucleo.py"""
-import copy, os, stat, sys, tempfile
+import copy, json, os, stat, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fold_nucleo as n
 from fold_tipi import INIZIO, NOTA
@@ -88,4 +88,66 @@ assert n.segna(body["messages"], 2, cc) == (1, 1), "immagine e stringa si saltan
 assert body["messages"][1]["content"][0]["cache_control"] == cc and body["messages"][1]["content"][0]["cache_control"] is not cc
 assert "cache_control" not in body["messages"][1]["content"][1] and body["messages"][0]["content"] == "stringa"
 assert n.segna(body["messages"], 2, cc) == (1, 0) and n.segna(body["messages"], 0, cc) is None and len(n.punti(body)) == 3
+
+# input dei tool grandi, promemoria doppi, file ripristinati
+import hashlib
+from fold_tipi import NOTA_INPUT, SEGNO
+d2 = os.path.join(tempfile.mkdtemp(), "s", "originali")
+PIU = {"input": 2000, "doppi": True, "ripristinati": True}
+R, Z, A = "Concise output style is active. Be concise.", "The user hasn't heard from you in a while", "The following deferred tools are now available"
+cmd = "echo " + "x" * 3000
+rip = "<system-reminder>\nResult of calling the Read tool:\n" + "riga\n" * 400 + "</system-reminder>"
+chiamata = {"type": "text", "text": "<system-reminder>\nCalled the Read tool with the following input: {}\n</system-reminder>"}
+ix = {"command": cmd, "description": "prova", "timeout": 5}
+m2 = [
+    {"role": "user", "content": [chiamata, {"type": "text", "text": rip}, {"type": "text", "text": "vai"}]},   # 0: apre un turno
+    {"role": "system", "content": R},                                                                        # 1: testata, primo visto
+    {"role": "assistant", "content": [{"type": "text", "text": "ok"},
+                                      {"type": "tool_use", "id": "toolu_x", "name": "Bash", "input": ix},
+                                      {"type": "tool_use", "id": "toolu_y", "name": "Edit", "input": {"edits": ["e" * 3000]}},  # nessuna stringa di primo livello
+                                      {"type": "tool_use", "id": "toolu_z", "name": "Read", "input": {"file_path": "/x"}}]},   # 2
+    {"role": "user", "content": [ris("toolu_x", "fatto"), ris("toolu_y", "fatto"), ris("toolu_z", "fatto")]},  # 3
+    {"role": "system", "content": R},                                                                        # 4: doppio
+    {"role": "system", "content": [{"type": "text", "text": Z}, {"type": "text", "text": R}, {"type": "text", "text": "altro"}]},  # 5
+    {"role": "system", "content": [{"type": "text", "text": R}, {"type": "text", "text": Z}]},                # 6: tutti doppi
+    {"role": "system", "content": [{"type": "text", "text": R, "cache_control": {"type": "ephemeral"}}]},     # 7: segnato, resta
+    {"role": "system", "content": A},                                                                        # 8
+    {"role": "system", "content": A},                                                                        # 9: non ripetibile, resta
+    {"role": "user", "content": "nuovo turno"},                                                              # 10: apre un turno
+    {"role": "system", "content": R},                                                                        # 11: testata, resta
+    {"role": "system", "content": [{"type": "text", "text": R}]},                                             # 12: testata in fila, resta
+    {"role": "assistant", "content": [{"type": "text", "text": "fine"}]},                                     # 13
+    {"role": "system", "content": R},                                                                        # 14: doppio
+]
+o2 = copy.deepcopy(m2)
+fr = os.path.join(d2, "r_" + hashlib.sha1(rip.encode("utf-8")).hexdigest()[:16] + ".txt")
+srip = rip[:INIZIO] + NOTA.format(n=len(rip), path=fr) + "\n</system-reminder>"
+ix2 = dict(ix, command=cmd[:INIZIO] + NOTA_INPUT.format(n=len(cmd), path=os.path.join(d2, "toolu_x.input.json")))
+lj = lambda x: len(json.dumps(x, ensure_ascii=False))
+attesi = [len(rip) - len(srip), 0, lj(ix) - lj(ix2), 0, len(R) - len(SEGNO), len(R), len(R) + len(Z) - len(SEGNO), 0, 0, 0, 0, 0, 0, 0, len(R) - len(SEGNO)]
+assert n.risparmi(m2, d2, 800, True, PIU) == attesi, (n.risparmi(m2, d2, 800, True, PIU), attesi)
+assert n.risparmi(m2, d2, 800, True) == [0] * 15 and m2 == o2 and not os.path.exists(d2)
+esito = n.piega(m2, 15, d2, 800, True, PIU)
+assert esito == {"tolti": sum(attesi), "blocchi": 0, "thinking": 0, "input": 1, "doppi": 5, "ripristinati": 1}, esito
+assert m2[0]["content"] == [chiamata, {"type": "text", "text": srip}, {"type": "text", "text": "vai"}], m2[0]
+assert m2[2]["content"][1]["input"] == ix2 and m2[2]["content"][2:] == o2[2]["content"][2:] and m2[2]["content"][0] == o2[2]["content"][0]
+assert m2[4]["content"] == SEGNO and m2[14]["content"] == SEGNO and m2[6]["content"] == [{"type": "text", "text": SEGNO}]
+assert m2[5]["content"] == [{"type": "text", "text": Z}, {"type": "text", "text": "altro"}]
+assert all(m2[i] == o2[i] for i in (1, 3, 7, 8, 9, 10, 11, 12, 13))
+assert json.load(open(os.path.join(d2, "toolu_x.input.json"), encoding="utf-8")) == ix and open(fr, encoding="utf-8").read() == rip
+assert sorted(os.listdir(d2)) == sorted(["toolu_x.input.json", os.path.basename(fr)])
+p2 = copy.deepcopy(m2)
+assert n.piega(m2, 15, d2, 800, True, PIU)["tolti"] == 0 and m2 == p2, "piegare due volte non cambia nulla"
+meta = copy.deepcopy(o2)
+n.piega(meta, 5, d2, 800, True, PIU)
+assert meta[:5] == p2[:5] and meta[5:] == o2[5:], "ciò che sta prima della frontiera non dipende da dove sta la frontiera"
+# ciò che non si deve toccare: testi dell'utente e dell'assistente, riassunti, blocchi segnati, promemoria lunghi
+lungo_r = "x" * 400 + R
+m3 = [{"role": "system", "content": R}, {"role": "user", "content": R},
+      {"role": "assistant", "content": [{"type": "text", "text": R}, {"type": "text", "text": rip}]},
+      {"role": "user", "content": [{"type": "text", "text": "riassunto " + rip}, {"type": "text", "text": rip, "cache_control": {"type": "ephemeral"}}]},
+      {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}, {"role": "system", "content": lungo_r}, {"role": "system", "content": lungo_r}]
+o3 = copy.deepcopy(m3)
+assert n.risparmi(m3, d2, 800, True, PIU) == [0] * 7, n.risparmi(m3, d2, 800, True, PIU)
+assert n.piega(m3, 7, d2, 800, True, PIU)["tolti"] == 0 and m3 == o3
 print("nucleo del fold: ok")

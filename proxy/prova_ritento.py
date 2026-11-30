@@ -1,0 +1,61 @@
+"""Prova del ritento di passante.py: se l'API rifiuta (400) la richiesta che il modulo ha modificato, riparte
+l'originale e il client riceve la risposta buona. L'API è finta. Uso: python3 proxy/prova_ritento.py"""
+import json, os, sys, tempfile, threading, types, urllib.error, urllib.request
+QUI = os.path.dirname(os.path.abspath(__file__))
+d = tempfile.mkdtemp()
+open(os.path.join(d, "finto.py"), "w").write(
+    "rifiuti = []\ndef richiesta(rec, plain):\n    return plain.replace(b'originale', b'modificata') if b'piega' in plain else None\n"
+    "def risposta(rec, chunk):\n    pass\ndef rifiutata(rec):\n    rifiuti.append(rec['path'])\n")
+PORTA = 47839
+sys.argv = ["passante.py", str(PORTA), os.path.join(d, "log"), os.path.expanduser("~/.claude/context-flow/ca"), os.path.join(d, "finto.py")]
+src = open(os.path.join(QUI, "passante.py")).read()
+avvio = src.rindex("http.server.ThreadingHTTPServer((")
+ns = {"__name__": "passante_prova"}
+exec(compile(src[:avvio], "passante.py", "exec"), ns)
+visti = []
+
+
+class Risposta:
+    will_close = True
+
+    def __init__(self, status, corpo):
+        self.status, self.reason, self.corpo = status, "x", corpo
+
+    def getheader(self, k, d=None): return str(len(self.corpo)) if k.lower() == "content-length" else d
+    def getheaders(self): return [("content-type", "application/json")]
+    def read(self, n=-1): c, self.corpo = self.corpo, b""; return c
+    read1 = read
+    def close(self): pass
+
+
+def finta(method, path, body, headers):
+    visti.append(body)
+    rifiuta = b"modificata" in body and b"sempre" not in body or b"sempre400" in body
+    r = Risposta(400, b'{"type":"error","error":{"type":"invalid_request_error","message":"no"}}') if rifiuta else Risposta(200, b'{"ok":true}')
+    return types.SimpleNamespace(close=lambda: None), r, False, []
+
+
+ns["upstream"] = finta
+server = ns["http"].server.ThreadingHTTPServer(("127.0.0.1", PORTA), ns["H"])
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def manda(corpo):
+    q = urllib.request.Request("http://127.0.0.1:%d/v1/messages" % PORTA, data=corpo, method="POST")
+    try:
+        with urllib.request.urlopen(q, timeout=10) as r: return r.status, r.read()
+    except urllib.error.HTTPError as e: return e.code, e.read()
+
+
+assert manda(b'{"x":"originale"}') == (200, b'{"ok":true}') and visti == [b'{"x":"originale"}'], "senza modifica: una sola richiesta"
+del visti[:]
+assert manda(b'{"x":"originale","piega":1}') == (200, b'{"ok":true}'), "il client riceve la risposta dell'originale"
+assert visti == [b'{"x":"modificata","piega":1}', b'{"x":"originale","piega":1}'] and ns["PIEGA"].rifiuti == ["/v1/messages"], visti
+del visti[:]
+assert manda(b'{"x":"originale","piega":1,"sempre400":1}')[0] == 400 and len(visti) == 2 and len(ns["PIEGA"].rifiuti) == 1, "se anche l'originale è rifiutato la colpa non è del modulo"
+del visti[:]
+assert manda(b'{"x":"originale","piega":1,"sempre":1}') == (200, b'{"ok":true}') and len(visti) == 1, "modifica accettata: una sola richiesta"
+server.shutdown()
+riga = [json.loads(l) for f in os.listdir(os.path.join(d, "log")) for l in open(os.path.join(d, "log", f))]
+assert [r.get("fold_rifiuto") for r in riga] == [None, "no", "no", None], riga
+print("ritento con l'originale: ok")
