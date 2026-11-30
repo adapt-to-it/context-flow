@@ -224,6 +224,60 @@ messaggi), `segnati` (quanti ne ha aggiunti il fold).
 Non ancora visti dal vivo: l'avanzamento a caldo su un `create` spontaneo e la soglia di compattazione di
 Claude Code con l'`usage` sceso.
 
+### Studio: frontiera ai confini dei turni e punti di cache (30 novembre 2026)
+
+**Il problema.** A ogni avanzamento servono due punti di cache: uno dove rileggere e uno alla frontiera
+nuova per la volta dopo. Claude Code ne usa 3 su 4 (due nel prompt di sistema, uno sull'ultimo messaggio):
+ne resta uno.
+
+**La via d'uscita è spostare la frontiera, non trovare un altro punto.** Ogni `create` scrive già da sé
+una voce di cache alla sua fine, grazie al punto di Claude Code sull'ultimo messaggio. Quella voce è
+riutilizzabile solo se il testo fino a lì non cambia più. Con la coda di 30k token non succede mai: nella
+coda ci sono risultati che il prossimo avanzamento piegherà. Se invece si avanza **alla prima richiesta di un
+turno e si piega tutto fino al messaggio dell'utente** (coda zero), la fine della richiesta coincide con la
+frontiera: la voce che Claude Code scrive lì resta valida, e al prossimo avanzamento basta il nostro unico
+punto per rileggerla tutta. Si riscrive solo il turno appena piegato.
+
+**I turni** (transcript di 6 giorni, 1.724 turni):
+
+| Cosa | Numero |
+| --- | --- |
+| Crescita del contesto in un turno | mediana 3,9k token, p90 52k, p99 169k |
+| Turni oltre 30k | il 15% dei turni, il 72% della crescita |
+| Turni oltre 100k | il 4% dei turni, il 34% della crescita |
+| Pausa prima del turno | 58% sotto 5 minuti, 30% tra 5 e 60, 8% oltre 60 |
+| `create` spontanei oltre 100k (log del proxy) | 262 con pausa 5–60 minuti (cache calda), 71 oltre 60 (fredda), 138 sotto 5 minuti |
+
+Sotto i 5 minuti la prima richiesta del turno è un `continue`: per piegare lì serve un 404 provocato, ma
+arriva prima che il modello cominci a lavorare.
+
+**Confronto** (`studio/turni.py`: rigioca i transcript con la cache com'è dal vivo; 16.899 richieste):
+
+| Politica | Costo | Contesto medio delle richieste oltre 200k (reale 273k) | 404 provocati |
+| --- | --- | --- | --- |
+| In servizio: coda 30k, sopra 250k, 1 punto | 100,8% | 221k | 195 a metà turno |
+| La stessa con 2 punti (non disponibili) | 100,1% | 221k | 195 a metà turno |
+| **Inizio turno, coda zero, guadagno 20k** | **96,5%** | **207k** | 126 a inizio turno, 73 a metà |
+| Inizio turno, solo sui `create` spontanei | 97,5% | 211k | 120 a metà |
+| Inizio turno, tiene intero l'ultimo turno, 1 punto | 102,4% | 210k | 206 a inizio turno, 99 a metà |
+| Inizio turno, tiene intero l'ultimo turno, 2 punti | 99,8% | 210k | 206 a inizio turno, 99 a metà |
+
+- A metà turno resta la regola di oggi (sopra 250k, coda 30k), per i turni lunghi: sono pochi ma fanno un
+  terzo della crescita.
+- Il guadagno minimo a inizio turno conta poco sul costo (5k, 10k, 20k: 96,9%, 96,7%, 96,5%) e molto sul
+  numero di 404 (301, 213, 126).
+- **Il prezzo è la qualità, e il modello non la misura.** Con la coda zero, all'inizio di un turno il
+  modello non ha più per intero i risultati del turno prima: ne vede i primi 200 caratteri e il puntatore.
+  Ogni rilettura riporta token. Il vantaggio sulla politica di oggi si annulla se si rilegge circa metà
+  di ciò che si piega (48%).
+- Da verificare dal vivo: che la voce scritta dal punto di Claude Code in un `create` si rilegga davvero
+  mettendo il nostro punto nello stesso posto. Il 30 novembre si è visto solo con una voce scritta dal
+  nostro punto.
+
+Taratura del modello: 0,4 token per carattere; al picco i risultati piegabili tornano con il proxy (66k
+contro 69k); i thinking nei transcript sono di più di quelli inviati (76k contro 53k), contati al 70%.
+Come sempre, dopo una compattazione reale il transcript non dice come sarebbe cresciuto il contesto.
+
 ## 3. Cosa ha detto l'esperimento
 
 Fatto il 25 novembre 2026 con una seconda istanza del proxy sulla porta 47822 (`proxy/prova_fold.py`) e
