@@ -39,7 +39,8 @@ def ora():
 
 def _conv(chiave, F=0, impronta=None, k=K_INIZIALE, t=None):
     return {"chiave": chiave, "F": F, "impronta": impronta, "k": k, "t": t, "ctx": None, "car": [], "ris": [],
-            "forza": False, "t_provoca": None, "P": None, "rotta": False, "L2": [0, 0, []], "senza_l2": False}
+            "forza": False, "t_provoca": None, "P": None, "rotta": False, "L2": [0, 0, []], "senza_l2": False,
+            "A": None, "tA": None}
 
 
 def _impostazioni():
@@ -92,6 +93,7 @@ def _convs(sessione):
             convs[chiave]["rotta"] = bool(s.get("rotta"))
             convs[chiave]["L2"] = s.get("L2") or [0, 0, []]
             convs[chiave]["senza_l2"] = bool(s.get("senza_l2"))
+            convs[chiave]["A"], convs[chiave]["tA"] = s.get("A"), s.get("tA")
         _sessioni[sessione] = convs
     return _sessioni[sessione]
 
@@ -101,7 +103,8 @@ def _salva(sessione):
     cartella = _cartella(sessione)
     os.makedirs(cartella, mode=0o700, exist_ok=True)
     dati = {c: {"F": v["F"], "impronta": v["impronta"], "k": v["k"], "t": v["t"], "P": v["P"], "rotta": v.get("rotta", False),
-                "L2": v.get("L2") or [0, 0, []], "senza_l2": v.get("senza_l2", False)}
+                "L2": v.get("L2") or [0, 0, []], "senza_l2": v.get("senza_l2", False),
+                "A": v.get("A"), "tA": v.get("tA")}
             for c, v in _sessioni[sessione].items()}
     percorso = os.path.join(cartella, "stato.json")
     tmp = percorso + ".tmp"
@@ -153,6 +156,28 @@ def _inizio_turno(messaggi):
     return None
 
 
+def _ultimo_segnabile(messaggi, fine, tolti):
+    """L'ultimo messaggio prima di `fine` che resta dopo il secondo livello e può portare un punto di cache."""
+    tolti = set(tolti)
+    for i in range(min(fine, len(messaggi)) - 1, max(-1, fine - 12), -1):
+        c = messaggi[i].get("content")
+        if i in tolti or messaggi[i].get("role") not in ("user", "assistant") or not isinstance(c, list):
+            continue
+        if any(isinstance(b, dict) and (b.get("type") in ("tool_use", "tool_result")
+                                        or (b.get("type") == "text" and b.get("text"))) for b in c):
+            return i
+    return None
+
+
+def _blocchi_tra(lista, da, a):
+    """Blocchi di contenuto dopo il messaggio `da` fino ad `a` compreso, nella lista già chiusa. None se mancano."""
+    ids = [id(x) for x in lista]
+    if id(da) not in ids or id(a) not in ids or ids.index(id(a)) <= ids.index(id(da)):
+        return None
+    return sum(len(x["content"]) if isinstance(x.get("content"), list) else 1
+               for x in lista[ids.index(id(da)) + 1:ids.index(id(a)) + 1])
+
+
 def _segno_cc(messaggi):
     """Dove sta l'ultimo punto di cache già nella richiesta (quello di Claude Code): (messaggio, blocco) o None."""
     for i in range(len(messaggi) - 1, -1, -1):
@@ -202,7 +227,7 @@ def _create(rec, sessione, cfg, body):
     ris, F, k = conv["ris"], conv["F"], conv["k"]
     azzerata = F > len(messaggi) or (F > 0 and nucleo.impronta(messaggi[F - 1]) != conv["impronta"])
     if azzerata:  # cronologia riscritta (o due conversazioni con lo stesso primo messaggio): si riparte da zero
-        F, conv["P"], conv["L2"] = 0, None, [0, 0, []]
+        F, conv["P"], conv["L2"], conv["A"] = 0, None, [0, 0, []], None
     adesso = ora()
     pausa = adesso - conv["t"] if conv["t"] is not None else 0
     # A inizio turno la frontiera è il messaggio dell'utente (coda zero): così la fine della richiesta coincide
@@ -241,11 +266,43 @@ def _create(rec, sessione, cfg, body):
     # Voce riusabile: se fino al punto di Claude Code (l'ultimo messaggio) non resta nulla da piegare, la voce
     # che questa richiesta scrive lì non cambierà più. Diventa P senza spendere il nostro punto, che così
     # basta per rileggere il P di prima. Succede quando si piega a inizio turno.
+    pa = None
     cc = _segno_cc(messaggi)
     riusabile = cc is not None and not any(ris[F:cc[0] + 1])
     presenti = nucleo.punti(body)
     dove = [len(nucleo.punti({p: body.get(p)})) for p in ("cache_control", "system", "tools", "messages")]
     esistenti, modello, segnati = len(presenti), (presenti[-1] if presenti else None), 0
+    # Secondo livello: dei turni chiusi prima di F2 restano messaggio dell'utente, promemoria e risposta finale.
+    # Tra un avanzamento e l'altro la forma è fissa (da, F2 e i turni protetti stanno nello stato): il prefisso
+    # resta identico e si rilegge dalla cache. Avanza a freddo, quando tutto si riscrive comunque. Con
+    # `livello2_turno` avanza anche a inizio turno: allora il nostro punto di cache sta sull'ultimo messaggio dei
+    # turni chiusi (A). All'avanzamento dopo il punto si sposta alla fine dei turni chiusi nuovi: la voce scritta
+    # in A si ritrova solo se l'API la cerca anche qualche blocco prima del punto, e un turno chiuso ne ha pochi.
+    puo = bool(not asciutto and cfg["punti"] and F > 0 and modello and not conv.get("senza_punti")
+               and PUNTI_MAX - esistenti > 0)
+    L2 = list(conv.get("L2") or [0, 0, []])
+    attivo2 = cfg["livello2"] and not conv.get("senza_l2")
+    A, blocchi2 = None, None
+    if attivo2 and motivo == "freddo":
+        inizi = [i for i in nucleo.inizi_turno(messaggi) if i <= F]
+        F2n = inizi[-1 - cfg["tieni2"]] if len(inizi) > cfg["tieni2"] else 0
+        # da torna a zero solo se la cache è scaduta davvero; con `freddo` più corto di un'ora si avanza soltanto
+        L2 = [0 if pausa >= TTL_CACHE else L2[0], max(L2[1], F2n),
+              sorted(nucleo.riletti(messaggi, cartella, cfg["recenti2"]))]
+    elif (attivo2 and cfg["livello2_turno"] and puo and motivo and inizio is not None and conv.get("A") is not None
+          and conv["A"] < len(messaggi) and adesso - (conv.get("tA") or 0) < TTL_CACHE - 600):
+        inizi = [i for i in nucleo.inizi_turno(messaggi) if i <= F]
+        F2n = inizi[-1 - cfg["tieni_turno"]] if len(inizi) > cfg["tieni_turno"] else 0
+        if F2n > L2[1]:
+            protetti = sorted(set(L2[2]) | {i for i in nucleo.riletti(messaggi, cartella, cfg["recenti2"]) if i >= L2[1]})
+            prova, d = nucleo.livello2(messaggi, L2[0], F2n, cartella, set(protetti), False)
+            a = _ultimo_segnabile(messaggi, F2n, d["indici"])
+            blocchi2 = _blocchi_tra(prova, messaggi[conv["A"]], messaggi[a]) if a is not None else None
+            if blocchi2 is not None and blocchi2 <= cfg["blocchi_turno"]:
+                L2, A = [L2[0], F2n, protetti], a
+    due, nuovi = None, None
+    if attivo2 and min(L2[1], F) > L2[0]:
+        nuovi, due = nucleo.livello2(messaggi, L2[0], min(L2[1], F), cartella, set(L2[2]), not asciutto)
     if not asciutto and cfg["punti"] and F > 0 and modello and not conv.get("senza_punti"):
         liberi = PUNTI_MAX - esistenti
         P = [conv["P"], None] if isinstance(conv["P"], int) else conv["P"]  # [messaggio, blocco]
@@ -253,7 +310,13 @@ def _create(rec, sessione, cfg, body):
             P = None
         pos = lambda i: sum(car[:i + 1]) - sum(ris[:i + 1])  # caratteri piegati fino al messaggio i compreso
         f = [F - 1, None]
-        if riusabile:
+        pa = None
+        if A is None and riusabile and motivo == "freddo" and attivo2 and cfg["livello2_turno"]:
+            A = _ultimo_segnabile(messaggi, min(L2[1], F), due["indici"] if due else ())  # si prepara la voce in A
+        if A is not None:
+            pa = [A, None]
+            ordine = [pa]
+        elif riusabile:
             ordine = [P] if P else []
         elif P is None:
             ordine = [f]
@@ -267,30 +330,18 @@ def _create(rec, sessione, cfg, body):
                 liberi, segnati = liberi - fatto[1], segnati + fatto[1]
                 if punto is f:
                     conv["P"] = [fatto[0], None]
+                if punto is pa:
+                    conv["A"], conv["tA"] = fatto[0], adesso
         if riusabile:
             conv["P"] = list(cc)
-    # Secondo livello: dei turni chiusi prima di F2 restano messaggio dell'utente, promemoria e risposta finale.
-    # Avanza solo a freddo, quando tutto si riscrive comunque. Tra un avanzamento e l'altro la forma è fissa (da,
-    # F2 e i turni protetti stanno nello stato): il prefisso resta identico e si rilegge dalla cache. Si applica
-    # dopo aver segnato i punti di cache, che sono indici nella lista di Claude Code.
-    L2 = list(conv.get("L2") or [0, 0, []])
-    attivo2 = cfg["livello2"] and not conv.get("senza_l2")
-    if attivo2 and motivo == "freddo":
-        inizi = [i for i in nucleo.inizi_turno(messaggi) if i <= F]
-        F2n = inizi[-1 - cfg["tieni2"]] if len(inizi) > cfg["tieni2"] else 0
-        # da torna a zero solo se la cache è scaduta davvero; con `freddo` più corto di un'ora si avanza soltanto
-        L2 = [0 if pausa >= TTL_CACHE else L2[0], max(L2[1], F2n),
-              sorted(nucleo.riletti(messaggi, cartella, cfg["recenti2"]))]
-    due, riserva, inviati1, tolti2 = None, None, inviati, 0
-    if attivo2 and min(L2[1], F) > L2[0]:
-        nuovi, due = nucleo.livello2(messaggi, L2[0], min(L2[1], F), cartella, set(L2[2]), not asciutto)
-        if due["turni"]:
-            tolti2 = sum(car[i] - ris[i] for i in due["indici"]) - due["note"]
-            dopo -= tolti2
-            if not asciutto:
-                riserva = _bytes(body)  # la stessa richiesta col solo primo livello, se l'API rifiutasse il secondo
-                body["messages"] = nuovi
-                inviati = dopo
+    riserva, inviati1, tolti2 = None, inviati, 0
+    if due and due["turni"]:
+        tolti2 = sum(car[i] - ris[i] for i in due["indici"]) - due["note"]
+        dopo -= tolti2
+        if not asciutto:
+            riserva = _bytes(body)  # la stessa richiesta col solo primo livello, se l'API rifiutasse il secondo
+            body["messages"] = nuovi
+            inviati = dopo
     conv["L2"] = L2
     conv["F"], conv["impronta"], conv["forza"], conv["t"] = F, impronta, False, adesso
     _salva(sessione)
@@ -306,6 +357,12 @@ def _create(rec, sessione, cfg, body):
     rec["fold"]["dove"] = dove  # punti già presenti: livello alto, sistema, tool, messaggi
     if due:
         rec["fold"].update(turni2=due["turni"], tolti2=int(tolti2), L2=L2[:2])
+    if conv.get("A") is not None:
+        rec["fold"]["A"] = conv["A"]
+    if blocchi2 is not None:
+        rec["fold"]["blocchi2"] = blocchi2
+    if pa is not None and motivo != "freddo":
+        rec["fold"]["turno2"] = True
     rec["fold"]["P"] = conv["P"][0] if isinstance(conv["P"], list) else conv["P"]
     if inizio is not None:
         rec["fold"]["turno"] = True

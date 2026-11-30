@@ -410,6 +410,29 @@ cache calda: in servizio non succede, perché il secondo livello avanza solo qua
 
 Si spegne con `"livello2": false` in `fold.json`.
 
+### Secondo livello a inizio turno (30 novembre 2026, 17:03–17:09, provato dal vivo, spento di default)
+
+Voce `livello2_turno` di `fold.json`. All'apertura di un turno si chiude al secondo livello il penultimo turno
+(`tieni_turno: 1`: il turno appena finito resta al primo livello) e il punto di cache nostro va alla fine dei
+turni chiusi (`A` nello stato), non alla frontiera. Il testo cambia dall'inizio del turno che si chiude, cioè
+dal punto `A` di prima: la voce scritta lì la volta precedente si rilegge perché l'API, da un punto, cerca
+all'indietro tra i blocchi vicini. Per questo si chiude solo se tra il punto vecchio e il nuovo ci sono al più
+`blocchi_turno` (18) blocchi, e se la voce non è prossima alla scadenza.
+
+| Ora | Cosa | Letti | Scritti |
+| --- | --- | --- | --- |
+| 17:03 | preparazione a freddo (forzata): 5 turni chiusi, punto in `A` = 590 | 49k | 211k |
+| 17:09 | apertura di turno: si chiude un turno in più, `A` = 614, 11 blocchi dal punto vecchio | 253.628 | 5.639 |
+
+La voce si ritrova: la verifica che mancava allo studio è riuscita. Il contesto all'apertura è sceso da 270k a
+259k, di cui circa 3k dal turno chiuso: in questa sessione i turni sono già quasi vuoti dopo il primo livello.
+Rispetto alla sola frontiera a inizio turno (3k scritti alle 13:59) si riscrive in più il turno appena finito,
+perché sta dopo `A`.
+
+Non provati dal vivo: un turno chiuso con più di 18 blocchi tra i due punti (la chiusura si rimanda al
+prossimo avanzamento a freddo), e l'effetto sul picco di una conversazione tipica, che lo studio stima fino a
+60k. Provato con `guadagno_turno` abbassato a 100: con la soglia normale di 20k qui non sarebbe scattato.
+
 ## 3. Cosa ha detto l'esperimento
 
 Fatto il 25 novembre 2026 con una seconda istanza del proxy sulla porta 47822 (`proxy/prova_fold.py`) e

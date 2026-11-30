@@ -38,6 +38,9 @@ PREDEFINITI = {
     "livello2": True,      # a freddo chiude i turni vecchi: restano messaggio dell'utente e risposta finale
     "tieni2": 2,           # ... tranne gli ultimi turni chiusi, che restano al primo livello
     "recenti2": 3,         # ... e quelli di cui si è riletto un originale in uno degli ultimi turni
+    "livello2_turno": False,  # chiude i turni anche a ogni inizio turno, uno alla volta (serve un punto di cache)
+    "tieni_turno": 1,      # ... tranne gli ultimi turni chiusi: 1 = resta al primo livello il turno appena finito
+    "blocchi_turno": 18,   # ... e solo se dal punto di cache vecchio al nuovo ci sono al più questi blocchi
     "soglia": 800,         # caratteri oltre i quali un risultato dei tool si piega
 }
 PUNTI_MAX = 4  # punti di cache (cache_control) che l'API accetta in una richiesta

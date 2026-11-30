@@ -343,4 +343,35 @@ m.rifiutata(rec, 2)
 assert rec["fold"]["rifiutata"] == 2 and stato_di(rec)["senza_l2"] is True and not stato_di(rec).get("rotta")
 rec, out = manda(m, corpo(lunga4 + risposta_e_domanda(8)))
 assert "turni2" not in rec["fold"] and out is not None and len(json.loads(out)["messages"]) == len(lunga4) + 2, rec["fold"]
+# 21. secondo livello a inizio turno: il punto di cache sta alla fine dei turni chiusi e avanza coi turni
+def turno_l(i, testo):
+    return ([{"role": "user", "content": [{"type": "text", "text": testo}]}] + coppia(i, 2) + coppia(i + 2, 2)
+            + [{"role": "assistant", "content": [{"type": "text", "text": "fatto " + testo}]}])
+apre = lambda j: [{"role": "user", "content": [{"type": "text", "text": "sesta %d" % j}]}]
+canonici = lambda out, n: [m.nucleo.canonico(x) for x in json.loads(out)["messages"][:n]]
+imposta(livello2_turno=True)
+sesta = []
+for j in range(4): sesta += turno_l(900 + 10 * j, "sesta %d" % j)
+rec, out = manda(m, segnata(sesta + apre(4), sistema=2))
+assert rec["fold"]["motivo"] == "turno" and "A" not in rec["fold"] and "turni2" not in rec["fold"], rec["fold"]
+rispondi(m, rec, 190, out)
+adesso[0] += 4000  # a freddo si chiudono i turni 0-2 e il punto libero va sulla risposta finale del turno 2
+sesta += turno_l(940, "sesta 4")
+rec, out = manda(m, segnata(sesta + apre(5), sistema=2))
+assert rec["fold"]["motivo"] == "freddo" and rec["fold"]["L2"] == [0, 18] and rec["fold"]["A"] == 17 and rec["fold"]["segnati"] == 1, rec["fold"]
+assert segni(out) == [8, 21] and "turno2" not in rec["fold"] and stato_di(rec)["A"] == 17, (segni(out), rec["fold"])
+fredda = out
+rispondi(m, rec, 191, out)
+adesso[0] += 10  # inizio del turno dopo: si chiudono anche i turni 3 e 4, il punto passa alla fine del turno 4
+sesta += turno_l(950, "sesta 5")
+rec, out = manda(m, segnata(sesta + apre(6), sistema=2))
+assert rec["fold"]["motivo"] == "turno" and rec["fold"]["turno2"] and rec["fold"]["L2"] == [0, 30] and rec["fold"]["blocchi2"] == 6, rec["fold"]
+assert segni(out) == [14, 21] and stato_di(rec)["A"] == 29 and stato_di(rec)["L2"][:2] == [0, 30], (segni(out), stato_di(rec))
+assert canonici(out, 9) == canonici(fredda, 9), "il prefisso fino al punto vecchio resta identico"
+rispondi(m, rec, 192, out)
+imposta(livello2_turno=True, blocchi_turno=1)  # troppi blocchi tra i due punti: il secondo livello aspetta
+adesso[0] += 10
+sesta += turno_l(960, "sesta 6")
+rec, out = manda(m, segnata(sesta + apre(7), sistema=2))
+assert rec["fold"]["motivo"] == "turno" and "turno2" not in rec["fold"] and rec["fold"]["blocchi2"] == 3 and stato_di(rec)["L2"][:2] == [0, 30], rec["fold"]
 print("fold in servizio: ok")
