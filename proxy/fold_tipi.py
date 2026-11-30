@@ -17,6 +17,8 @@ PREDEFINITI = {
     "provoca": True,       # guasta il previous_message_id di un continue sopra `alta`: l'API risponde 404
     "pausa_provoca": 600,  # secondi minimi tra due 404 provocati nella stessa conversazione
     "thinking": True,      # toglie i thinking prima della frontiera
+    "punti": True,         # segna la frontiera con un punto di cache, se la richiesta ne ha di liberi
     "soglia": 800,         # caratteri oltre i quali un risultato dei tool si piega
 }
+PUNTI_MAX = 4  # punti di cache (cache_control) che l'API accetta in una richiesta
 K_INIZIALE, K_MIN, K_MAX = 0.4, 0.2, 0.8  # token per carattere: stima di partenza e limiti della taratura

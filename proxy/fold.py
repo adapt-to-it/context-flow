@@ -16,7 +16,7 @@ if QUI not in sys.path:
     sys.path.insert(0, QUI)
 import fold_nucleo as nucleo  # noqa: E402
 import ombra  # noqa: E402
-from fold_tipi import ID_VALIDO, K_INIZIALE, K_MAX, K_MIN, PREDEFINITI  # noqa: E402
+from fold_tipi import ID_VALIDO, K_INIZIALE, K_MAX, K_MIN, PREDEFINITI, PUNTI_MAX  # noqa: E402
 
 BASE = os.environ.get("CF_FOLD") or os.path.expanduser("~/.claude/context-flow")
 MAX_IDS = 20000  # identificativi di messaggio ricordati per ritrovare la conversazione di un continue
@@ -39,7 +39,7 @@ def ora():
 
 def _conv(chiave, F=0, impronta=None, k=K_INIZIALE, t=None):
     return {"chiave": chiave, "F": F, "impronta": impronta, "k": k, "t": t, "ctx": None, "car": [], "ris": [],
-            "forza": False, "t_provoca": None}
+            "forza": False, "t_provoca": None, "P": None}
 
 
 def _impostazioni():
@@ -88,6 +88,7 @@ def _convs(sessione):
             dati = {}
         for chiave, s in dati.items():
             convs[chiave] = _conv(chiave, F=s["F"], impronta=s["impronta"], k=s["k"], t=s["t"])
+            convs[chiave]["P"] = s.get("P")
         _sessioni[sessione] = convs
     return _sessioni[sessione]
 
@@ -96,7 +97,7 @@ def _salva(sessione):
     # con _lock tenuto: scrittura atomica, cartella 700
     cartella = _cartella(sessione)
     os.makedirs(cartella, mode=0o700, exist_ok=True)
-    dati = {c: {"F": v["F"], "impronta": v["impronta"], "k": v["k"], "t": v["t"]}
+    dati = {c: {"F": v["F"], "impronta": v["impronta"], "k": v["k"], "t": v["t"], "P": v["P"]}
             for c, v in _sessioni[sessione].items()}
     percorso = os.path.join(cartella, "stato.json")
     tmp = percorso + ".tmp"
@@ -147,7 +148,7 @@ def _create(rec, sessione, cfg, body):
     ris, F, k = conv["ris"], conv["F"], conv["k"]
     azzerata = F > len(messaggi) or (F > 0 and nucleo.impronta(messaggi[F - 1]) != conv["impronta"])
     if azzerata:  # cronologia riscritta (o due conversazioni con lo stesso primo messaggio): si riparte da zero
-        F = 0
+        F, conv["P"] = 0, None
     adesso = ora()
     C = nucleo.coda(car, k, cfg["coda"])
     motivo = None
@@ -169,16 +170,46 @@ def _create(rec, sessione, cfg, body):
     tolti = piegato["tolti"]
     dopo = fissi + sum(car) - tolti
     inviati = fissi + sum(car) if asciutto else dopo
+    # Punti di cache: la cache si ritrova solo dove c'è un cache_control, e Claude Code segna la fine della
+    # conversazione. Un punto P prima della frontiera fa rileggere il prefisso fino a P all'avanzamento
+    # successivo, ma solo se la voce è stata scritta: succede quando la richiesta riscrive quel tratto, cioè
+    # a un avanzamento, non quando tutto si rilegge da una voce più lunga. A un avanzamento servirebbero
+    # quindi due punti: il vecchio P (per leggere) e la frontiera nuova (per la volta dopo). Claude Code ne
+    # usa 3 su 4: con un solo punto libero si tiene P finché la frontiera nuova non vale il doppio.
+    # Se l'API rifiuta una richiesta segnata, quella conversazione non si segna più (vedi risposta).
+    presenti = nucleo.punti(body)
+    dove = [len(nucleo.punti({p: body.get(p)})) for p in ("cache_control", "system", "tools", "messages")]
+    esistenti, modello, segnati = len(presenti), (presenti[-1] if presenti else None), 0
+    if not asciutto and cfg["punti"] and F > 0 and not conv.get("senza_punti"):
+        liberi = PUNTI_MAX - esistenti
+        P = conv["P"] if conv["P"] is not None and conv["P"] < F - 1 else None
+        pos = lambda i: sum(car[:i + 1]) - sum(ris[:i + 1])  # caratteri piegati fino al messaggio i compreso
+        if P is None:
+            ordine = [F - 1]
+        elif not motivo:
+            ordine = [P]
+        else:
+            ordine = [P, F - 1] if pos(F - 1) < 2 * pos(P) else [F - 1, P]
+        for indice in ordine:
+            fatto = nucleo.segna(messaggi, indice, modello) if liberi > 0 and modello else None
+            if fatto:
+                liberi, segnati = liberi - fatto[1], segnati + fatto[1]
+                if indice == F - 1:
+                    conv["P"] = fatto[0]
     conv["F"], conv["impronta"], conv["forza"], conv["t"] = F, impronta, False, adesso
     _salva(sessione)
     _segui(rec, sessione, conv, inviati)
+    _seguite[id(rec)]["segnati"] = segnati
     rec["fold"] = {"conv": chiave[:8], "F": F, "motivo": motivo, "tolti": tolti, "blocchi": piegato["blocchi"],
                    "thinking": piegato["thinking"], "stima": int(k * dopo), "ms": round((ora() - t0) * 1000, 1)}
+    rec["fold"]["punti"], rec["fold"]["segnati"] = esistenti, segnati
+    rec["fold"]["ttl"] = [str(c.get("ttl") or "5m")[:4] for c in presenti][:8]
+    rec["fold"]["dove"] = dove  # punti già presenti: livello alto, sistema, tool, messaggi
     if azzerata:
         rec["fold"]["azzerata"] = True
     if asciutto:
         rec["fold"]["asciutto"] = True
-    return _bytes(body) if tolti and not asciutto else None
+    return _bytes(body) if (tolti or segnati) and not asciutto else None
 
 
 def _continue(rec, sessione, cfg, body):
@@ -243,6 +274,11 @@ def risposta(rec, chunk):
         if seguita is None or seguita["rec"] is not rec:
             return
         buf = seguita["buf"] + chunk
+        if seguita.get("segnati") and b'"invalid_request_error"' in buf[:400]:
+            seguita["conv"]["senza_punti"] = True
+            seguita["rec"]["fold"]["rifiutata"] = True
+            del _seguite[id(rec)]
+            return
         id_m = RE_ID.search(buf)
         usi = [RE_USO[n].search(buf) for n in USO]
         if id_m is None or any(u is None for u in usi):

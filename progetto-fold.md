@@ -198,6 +198,29 @@ ma non del tutto: 3% in più con la politica in servizio. Per riportarlo all'1% 
 `cache_control` il messaggio prima della frontiera (al più 4 punti per richiesta: va prima contato quanti
 ne usa Claude Code).
 
+**Punto di cache alla frontiera (13:15–13:24).** Claude Code usa 3 punti di cache su 4, tutti da un'ora:
+ne resta uno. Il fold lo mette sul messaggio prima della frontiera (`"punti": true`, predefinito).
+
+| Avanzamento provocato | Letti dalla cache | Riscritti |
+| --- | --- | --- |
+| 13:03, senza punto | 49k | 165k |
+| 13:21, punto presente ma voce mai scritta | 49k | 184k |
+| 13:23, punto con la voce scritta dall'avanzamento prima | 207k | 29k |
+
+Due cose imparate:
+
+- **Una voce di cache nasce solo quando la richiesta riscrive quel tratto.** Un `create` che rilegge tutto
+  da una voce più lunga non ne crea una al punto intermedio: per questo il primo avanzamento dopo
+  l'accensione è ancora una riscrittura intera.
+- **A ogni avanzamento servirebbero due punti:** quello vecchio per leggere e la frontiera nuova per la
+  volta dopo. Con un solo punto libero il fold tiene il punto vecchio finché la frontiera nuova non vale il
+  doppio dei caratteri, poi lo sposta (e quella volta riscrive tutto). Il risparmio vero sta quindi tra il
+  costo senza punto (103%) e quello ideale (101%); non l'ho ricalcolato nel simulatore.
+
+Se l'API rifiuta una richiesta segnata (`invalid_request_error`), il fold smette di segnare quella
+conversazione. Nel log: `punti` (quanti ne aveva la richiesta), `dove` (livello alto, sistema, tool,
+messaggi), `segnati` (quanti ne ha aggiunti il fold).
+
 Non ancora visti dal vivo: l'avanzamento a caldo su un `create` spontaneo e la soglia di compattazione di
 Claude Code con l'`usage` sceso.
 

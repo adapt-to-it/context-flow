@@ -150,4 +150,68 @@ assert out is None and rec["fold"]["asciutto"] is True and rec["fold"]["motivo"]
 assert not os.path.exists(os.path.join(BASE, "fold", ALTRA, "originali"))
 rec, out = manda(m, corpo(riscritta))
 assert out is not None and "asciutto" not in rec["fold"], "la sessione elencata resta col fold vero"
+
+# 13. punti di cache: la frontiera si segna con lo stesso cache_control che Claude Code mette in fondo
+CC = {"type": "ephemeral", "ttl": "1h"}
+json.dump({"sessioni": [S], "coda": 3000, "alta": 10000, "guadagno": 1000}, open(os.path.join(BASE, "fold.json"), "w"))
+os.utime(os.path.join(BASE, "fold.json"), (adesso[0] + 1, adesso[0] + 1))
+
+
+def segnata(messaggi, sistema=0):
+    """Corpo di un create con il segno di Claude Code sull'ultimo blocco e `sistema` blocchi di sistema segnati."""
+    b = json.loads(corpo(messaggi))
+    b["messages"][-1]["content"][-1]["cache_control"] = CC
+    b["system"] = [{"type": "text", "text": "s%d" % i, "cache_control": CC} for i in range(sistema)]
+    return json.dumps(b, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def segni(out):
+    return [i for i, x in enumerate(json.loads(out)["messages"]) if isinstance(x["content"], list)
+            and any(isinstance(y, dict) and y.get("cache_control") == CC for y in x["content"])]
+
+
+nuova = [{"role": "user", "content": "terza conversazione"}]
+for i in range(400, 410): nuova += coppia(i)
+rec, out = manda(m, segnata(nuova))
+F1 = rec["fold"]["F"]
+assert rec["fold"]["motivo"] == "caldo" and (rec["fold"]["punti"], rec["fold"]["segnati"]) == (1, 1), rec["fold"]
+assert segni(out) == [F1 - 1, len(nuova) - 1], (segni(out), F1)
+rispondi(m, rec, 20, out)
+adesso[0] += 4000
+for i in range(410, 414): nuova += coppia(i)
+rec, out = manda(m, segnata(nuova))
+F2 = rec["fold"]["F"]
+assert rec["fold"]["motivo"] == "freddo" and F2 > F1 and rec["fold"]["segnati"] == 2, rec["fold"]
+assert segni(out) == [F1 - 1, F2 - 1, len(nuova) - 1], (segni(out), F1, F2)
+rec, out = manda(m, segnata(nuova))
+assert rec["fold"]["motivo"] is None and rec["fold"]["segnati"] == 1 and segni(out) == [F2 - 1, len(nuova) - 1], rec["fold"]
+rec, out = manda(m, segnata(nuova, sistema=3))
+assert (rec["fold"]["punti"], rec["fold"]["segnati"]) == (4, 0) and segni(out) == [len(nuova) - 1], rec["fold"]
+for i in range(414, 418): nuova += coppia(i)
+adesso[0] += 4000
+rec, out = manda(m, segnata(nuova))
+assert rec["fold"]["segnati"] == 2 and rec["fold"]["ttl"] == ["1h"], rec["fold"]
+m.risposta(rec, b'{"type":"error","error":{"type":"invalid_request_error","message":"x"}}')
+F2 = rec["fold"]["F"]
+rec, out = manda(m, segnata(nuova))
+assert rec["fold"]["segnati"] == 0 and segni(out) == [len(nuova) - 1], "dopo un rifiuto la conversazione non si segna più"
+assert any(c.get("P") == F2 - 1 for c in json.load(open(os.path.join(BASE, "fold", S, "stato.json"))).values()), "il punto si salva"
+
+# 14. un solo punto libero: si tiene il punto vecchio finché la frontiera nuova non vale il doppio
+quarta = [{"role": "user", "content": "quarta conversazione"}]
+for i in range(500, 510): quarta += coppia(i)
+rec, out = manda(m, segnata(quarta, sistema=2))
+G1 = rec["fold"]["F"]
+assert rec["fold"]["dove"] == [0, 2, 0, 1] and segni(out) == [G1 - 1, len(quarta) - 1], rec["fold"]
+for i in range(510, 512): quarta += coppia(i)
+adesso[0] += 4000
+rec, out = manda(m, segnata(quarta, sistema=2))
+assert rec["fold"]["F"] > G1 and segni(out) == [G1 - 1, len(quarta) - 1], (rec["fold"], segni(out), G1)
+for i in range(512, 530): quarta += coppia(i)
+adesso[0] += 4000
+rec, out = manda(m, segnata(quarta, sistema=2))
+G3 = rec["fold"]["F"]
+assert G3 > 2 * G1 and segni(out) == [G3 - 1, len(quarta) - 1], (rec["fold"], segni(out), G1)
+rec, out = manda(m, segnata(quarta, sistema=2))
+assert rec["fold"]["motivo"] is None and segni(out) == [G3 - 1, len(quarta) - 1], (rec["fold"], segni(out))
 print("fold in servizio: ok")

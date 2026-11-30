@@ -143,3 +143,42 @@ def coda(caratteri, k, T):
         if k * somma >= T:
             return i
     return 0
+
+
+def punti(body):
+    """I cache_control già nella richiesta, nell'ordine: livello alto, sistema, tool, messaggi.
+    Prende ogni chiave cache_control a qualunque livello: se sbaglia, sbaglia per eccesso."""
+    visti = []
+
+    def visita(x):
+        if isinstance(x, dict):
+            if isinstance(x.get("cache_control"), dict):
+                visti.append(x["cache_control"])
+            for v in x.values():
+                visita(v)
+        elif isinstance(x, list):
+            for v in x:
+                visita(v)
+
+    if isinstance(body.get("cache_control"), dict):
+        visti.append(body["cache_control"])
+    for parte in ("system", "tools", "messages"):
+        visita(body.get(parte))
+    return visti
+
+
+def segna(messages, indice, modello):
+    """Mette una copia di modello come cache_control sull'ultimo blocco adatto del messaggio a indice, o del più
+    vicino tra i 5 che lo precedono. Ritorna (indice del messaggio, 1 se ha aggiunto un punto e 0 se c'era già),
+    oppure None. I contenuti a stringa non si toccano: cambiarne la forma potrebbe cambiare il prefisso in cache."""
+    for i in range(min(indice, len(messages) - 1), max(-1, indice - 6), -1):
+        content = messages[i].get("content")
+        for b in reversed(content if isinstance(content, list) else []):
+            if not isinstance(b, dict):
+                continue
+            if isinstance(b.get("cache_control"), dict):
+                return i, 0
+            if b.get("type") in ("tool_use", "tool_result") or (b.get("type") == "text" and b.get("text")):
+                b["cache_control"] = dict(modello)
+                return i, 1
+    return None

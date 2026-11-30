@@ -75,4 +75,17 @@ assert n.impronta(orig[2]) != n.impronta(piegati[2]) and n.impronta(segnato["mes
 
 assert n.coda([100, 100, 100, 100], 1.0, 150) == 2 and n.coda([100, 100, 100, 100], 0.5, 150) == 1
 assert n.coda([100] * 4, 1.0, 1000) == 0 and n.coda([100] * 4, 1.0, 0) == 4 and n.coda([], 1.0, 10) == 0
+
+# punti di cache
+cc = {"type": "ephemeral", "ttl": "1h"}
+body = {"system": [{"type": "text", "text": "s", "cache_control": {"type": "ephemeral"}}], "tools": [{"name": "t", "input_schema": {}}],
+        "messages": [{"role": "user", "content": "stringa"},
+                     {"role": "assistant", "content": [{"type": "text", "text": "ok"}, {"type": "thinking", "thinking": "x", "signature": ""}]},
+                     {"role": "user", "content": [{"type": "image", "source": {}}]},
+                     {"role": "user", "content": [{"type": "text", "text": "fine", "cache_control": cc}]}]}
+assert n.punti(body) == [{"type": "ephemeral"}, cc] and n.punti({"messages": []}) == []
+assert n.segna(body["messages"], 2, cc) == (1, 1), "immagine e stringa si saltano, il thinking pure"
+assert body["messages"][1]["content"][0]["cache_control"] == cc and body["messages"][1]["content"][0]["cache_control"] is not cc
+assert "cache_control" not in body["messages"][1]["content"][1] and body["messages"][0]["content"] == "stringa"
+assert n.segna(body["messages"], 2, cc) == (1, 0) and n.segna(body["messages"], 0, cc) is None and len(n.punti(body)) == 3
 print("nucleo del fold: ok")
