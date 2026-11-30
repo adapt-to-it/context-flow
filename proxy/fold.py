@@ -230,6 +230,7 @@ def _create(rec, sessione, cfg, body):
         F, conv["P"], conv["L2"], conv["A"] = 0, None, [0, 0, []], None
     adesso = ora()
     pausa = adesso - conv["t"] if conv["t"] is not None else 0
+    primo = F == 0  # nulla di piegato finora: il primo avanzamento riscrive comunque tutta la conversazione
     # A inizio turno la frontiera è il messaggio dell'utente (coda zero): così la fine della richiesta coincide
     # con la frontiera e la voce di cache che Claude Code scrive lì resta valida. A metà turno: coda in token.
     inizio = _inizio_turno(messaggi) if cfg["turno"] else None
@@ -283,11 +284,14 @@ def _create(rec, sessione, cfg, body):
     L2 = list(conv.get("L2") or [0, 0, []])
     attivo2 = cfg["livello2"] and not conv.get("senza_l2")
     A, blocchi2 = None, None
-    if attivo2 and motivo == "freddo":
+    # Il secondo livello riparte quando tutto si riscrive comunque: a freddo, e alla prima piega della
+    # conversazione. Senza la prima piega, chi lavora di fila senza pause di un'ora non lo vedrebbe mai.
+    rifa = motivo == "freddo" or bool(primo and motivo)
+    if attivo2 and rifa:
         inizi = [i for i in nucleo.inizi_turno(messaggi) if i <= F]
         F2n = inizi[-1 - cfg["tieni2"]] if len(inizi) > cfg["tieni2"] else 0
         # da torna a zero solo se la cache è scaduta davvero; con `freddo` più corto di un'ora si avanza soltanto
-        L2 = [0 if pausa >= TTL_CACHE else L2[0], max(L2[1], F2n),
+        L2 = [0 if pausa >= TTL_CACHE or primo else L2[0], max(L2[1], F2n),
               sorted(nucleo.riletti(messaggi, cartella, cfg["recenti2"]))]
     elif (attivo2 and cfg["livello2_turno"] and puo and motivo and inizio is not None and conv.get("A") is not None
           and conv["A"] < len(messaggi) and adesso - (conv.get("tA") or 0) < TTL_CACHE - 600):
@@ -311,7 +315,7 @@ def _create(rec, sessione, cfg, body):
         pos = lambda i: sum(car[:i + 1]) - sum(ris[:i + 1])  # caratteri piegati fino al messaggio i compreso
         f = [F - 1, None]
         pa = None
-        if A is None and riusabile and motivo == "freddo" and attivo2 and cfg["livello2_turno"]:
+        if A is None and riusabile and rifa and attivo2 and cfg["livello2_turno"]:
             A = _ultimo_segnabile(messaggi, min(L2[1], F), due["indici"] if due else ())  # si prepara la voce in A
         if A is not None:
             pa = [A, None]
@@ -361,8 +365,10 @@ def _create(rec, sessione, cfg, body):
         rec["fold"]["A"] = conv["A"]
     if blocchi2 is not None:
         rec["fold"]["blocchi2"] = blocchi2
-    if pa is not None and motivo != "freddo":
+    if pa is not None and not rifa:
         rec["fold"]["turno2"] = True
+    if primo and motivo and motivo != "freddo" and attivo2:
+        rec["fold"]["prima2"] = True  # secondo livello partito alla prima piega
     rec["fold"]["P"] = conv["P"][0] if isinstance(conv["P"], list) else conv["P"]
     if inizio is not None:
         rec["fold"]["turno"] = True

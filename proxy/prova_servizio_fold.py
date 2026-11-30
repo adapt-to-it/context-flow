@@ -305,7 +305,8 @@ lunga = []
 for j in range(5): lunga += turno(700 + 10 * j, "passo %d" % j)
 lunga.append({"role": "user", "content": "passo 5"})
 rec, out = manda(m, corpo(lunga))
-assert "turni2" not in rec["fold"], "a caldo il secondo livello non parte"
+# prima piega della conversazione: tutto si riscrive comunque, quindi il secondo livello parte subito
+assert rec["fold"].get("prima2") and rec["fold"]["turni2"] == 3 and rec["fold"]["L2"] == [0, 18], rec["fold"]
 adesso[0] += 4000
 risposta_e_domanda = lambda j: [{"role": "assistant", "content": [{"type": "text", "text": "risposta %d" % j}]}, {"role": "user", "content": "passo %d" % (j + 1)}]
 lunga2 = lunga + risposta_e_domanda(5)
@@ -353,7 +354,9 @@ imposta(livello2_turno=True)
 sesta = []
 for j in range(4): sesta += turno_l(900 + 10 * j, "sesta %d" % j)
 rec, out = manda(m, segnata(sesta + apre(4), sistema=2))
-assert rec["fold"]["motivo"] == "turno" and "A" not in rec["fold"] and "turni2" not in rec["fold"], rec["fold"]
+# è la prima piega della conversazione: si riscrive tutto, quindi il secondo livello parte subito (turni 0-1)
+assert rec["fold"]["motivo"] == "turno" and rec["fold"].get("prima2") and rec["fold"]["L2"] == [0, 12] and rec["fold"]["A"] == 11, rec["fold"]
+assert rec["fold"]["turni2"] == 2 and "turno2" not in rec["fold"] and stato_di(rec)["A"] == 11, rec["fold"]
 rispondi(m, rec, 190, out)
 adesso[0] += 4000  # a freddo si chiudono i turni 0-2 e il punto libero va sulla risposta finale del turno 2
 sesta += turno_l(940, "sesta 4")
@@ -374,4 +377,19 @@ adesso[0] += 10
 sesta += turno_l(960, "sesta 6")
 rec, out = manda(m, segnata(sesta + apre(7), sistema=2))
 assert rec["fold"]["motivo"] == "turno" and "turno2" not in rec["fold"] and rec["fold"]["blocchi2"] == 3 and stato_di(rec)["L2"][:2] == [0, 30], rec["fold"]
+# 22. senza pause: dopo la prima piega, all'inizio del turno dopo si chiude subito un turno in più
+imposta(livello2_turno=True)
+apre7 = lambda j: [{"role": "user", "content": [{"type": "text", "text": "settima %d" % j}]}]
+settima = []
+for j in range(4): settima += turno_l(1100 + 10 * j, "settima %d" % j)
+rec, out = manda(m, segnata(settima + apre7(4), sistema=2))
+assert rec["fold"].get("prima2") and rec["fold"]["L2"] == [0, 12] and stato_di(rec)["A"] == 11, rec["fold"]
+prima = out
+rispondi(m, rec, 200, out)
+adesso[0] += 10
+settima += turno_l(1140, "settima 4")
+rec, out = manda(m, segnata(settima + apre7(5), sistema=2))
+assert rec["fold"]["motivo"] == "turno" and rec["fold"].get("turno2") and "prima2" not in rec["fold"], rec["fold"]
+assert rec["fold"]["L2"] == [0, 24] and rec["fold"]["blocchi2"] == 6 and stato_di(rec)["A"] == 23, (rec["fold"], stato_di(rec))
+assert canonici(out, 6) == canonici(prima, 6), "il prefisso fino al punto vecchio resta identico"
 print("fold in servizio: ok")

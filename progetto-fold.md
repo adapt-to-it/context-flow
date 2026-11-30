@@ -565,6 +565,23 @@ Politica scelta per il passo 3: coda 30k, soglia alta 250k, 404 provocato, guada
 dopo 60 minuti. Non modellate: le riletture dei puntatori (ogni rilettura riporta token nel contesto) e i
 47k di messaggi di ruolo `system` vecchi, che sono il primo candidato per una v2.
 
+### Prime 2,7 ore su tutte le sessioni (30 novembre 2026, 17:49–20:29)
+
+358 richieste in 9 sessioni: nessun errore del fold, nessun rifiuto dell'API, nessun errore nei transcript,
+nessuna compattazione. 4 `continue` provocati (404), ognuno seguito un secondo dopo dalla cronologia intera
+con 200. Sessione più carica: 137 richieste, picco 248k. Riletture nelle altre sessioni: 3 su 276 originali.
+13 richieste senza `thread` del modello principale (risposte di 5–8 token, non compattazioni): 9 hanno
+ricevuto la forma piegata e hanno letto tutto dalla cache; è la prima verifica dal vivo di quel ramo. Le
+compattazioni vere restano non viste. Costo di attivazione: 81–190k token riscritti una volta, in 5 sessioni.
+
+Il secondo livello non è mai partito fuori dalla sessione di prova: partiva solo a un avanzamento a freddo, e
+nessuna sessione ha avuto pause di oltre un'ora. **Dalle 20:36 parte anche alla prima piega di una
+conversazione** (frontiera a zero prima dell'avanzamento, anche dopo un azzeramento): lì si riscrive comunque
+tutto, quindi chiudere i turni vecchi e preparare il punto di cache `A` non costa nulla in più. Nel log:
+`prima2`. Le conversazioni già piegate prima delle 20:36 aspettano ancora la pausa. Limite: se la prima piega
+avviene a metà turno (a caldo o provocata) i turni si chiudono ma `A` non si prepara, e la chiusura a inizio
+turno aspetta comunque il primo avanzamento a freddo.
+
 ## 4. Cosa non so ancora
 
 1. **La soglia segue i `usage` anche in discesa?** Con la cronologia locale intera e `usage` bassi,
