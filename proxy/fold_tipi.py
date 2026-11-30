@@ -5,6 +5,11 @@ INIZIO = 200  # caratteri dell'originale che restano in testa al sostituto
 NOTA = ("\n[context-flow: risultato piegato, {n} caratteri in tutto. "
         "L'originale intero è nel file {path}: rileggilo con Read se ti serve.]")
 NOTA_INPUT = "\n[context-flow: input piegato, {n} caratteri in tutto. L'originale intero è nel file {path}.]"
+NOTA_TURNO = ("[context-flow: i passi intermedi di questo turno ({n} messaggi: chiamate ai tool e risultati) sono stati "
+              "tolti dalla cronologia; resta la risposta finale. Il dettaglio è nel file {path}: rileggilo con Read "
+              "se ti serve.]")
+SOGLIA_TURNO = 1500  # caratteri (canonici) degli intermedi sotto i quali un turno non si chiude
+TTL_CACHE = 3600     # secondi di vita della cache: oltre, tutto si riscrive comunque
 SEGNO = "…"  # ciò che resta di un messaggio di sistema fatto solo di promemoria già visti
 # promemoria che Claude Code ripete identici: ne basta una copia (restano la prima e quelle in testa ai turni).
 # Mai gli annunci che cambiano uno stato.
@@ -30,6 +35,9 @@ PREDEFINITI = {
     "input": 2000,         # caratteri oltre i quali l'input di un tool si piega; 0 = mai
     "doppi": True,         # toglie i promemoria identici a uno già visto (fuori dalla testata dei turni)
     "ripristinati": True,  # piega i file rimessi nel contesto dopo una compattazione
+    "livello2": True,      # a freddo chiude i turni vecchi: restano messaggio dell'utente e risposta finale
+    "tieni2": 2,           # ... tranne gli ultimi turni chiusi, che restano al primo livello
+    "recenti2": 3,         # ... e quelli di cui si è riletto un originale in uno degli ultimi turni
     "soglia": 800,         # caratteri oltre i quali un risultato dei tool si piega
 }
 PUNTI_MAX = 4  # punti di cache (cache_control) che l'API accetta in una richiesta

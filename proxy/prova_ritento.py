@@ -4,8 +4,11 @@ import json, os, sys, tempfile, threading, types, urllib.error, urllib.request
 QUI = os.path.dirname(os.path.abspath(__file__))
 d = tempfile.mkdtemp()
 open(os.path.join(d, "finto.py"), "w").write(
-    "rifiuti = []\ndef richiesta(rec, plain):\n    return plain.replace(b'originale', b'modificata') if b'piega' in plain else None\n"
-    "def risposta(rec, chunk):\n    pass\ndef rifiutata(rec):\n    rifiuti.append(rec['path'])\n")
+    "rifiuti, alt = [], [None]\ndef richiesta(rec, plain):\n"
+    "    alt[0] = plain.replace(b'originale', b'riserva') if b'conriserva' in plain else None\n"
+    "    return plain.replace(b'originale', b'modificata') if b'piega' in plain else None\n"
+    "def risposta(rec, chunk):\n    pass\ndef riserva(rec):\n    return alt[0]\n"
+    "def rifiutata(rec, livello=1):\n    rifiuti.append(rec['path'] if livello == 1 else 'l2')\n")
 PORTA = 47839
 sys.argv = ["passante.py", str(PORTA), os.path.join(d, "log"), os.path.expanduser("~/.claude/context-flow/ca"), os.path.join(d, "finto.py")]
 src = open(os.path.join(QUI, "passante.py")).read()
@@ -55,7 +58,11 @@ del visti[:]
 assert manda(b'{"x":"originale","piega":1,"sempre400":1}')[0] == 400 and len(visti) == 2 and len(ns["PIEGA"].rifiuti) == 1, "se anche l'originale è rifiutato la colpa non è del modulo"
 del visti[:]
 assert manda(b'{"x":"originale","piega":1,"sempre":1}') == (200, b'{"ok":true}') and len(visti) == 1, "modifica accettata: una sola richiesta"
+del visti[:]
+assert manda(b'{"x":"originale","piega":1,"conriserva":1}') == (200, b'{"ok":true}'), "passa la riserva"
+assert visti == [b'{"x":"modificata","piega":1,"conriserva":1}', b'{"x":"riserva","piega":1,"conriserva":1}'] and ns["PIEGA"].rifiuti[-1] == "l2", visti
 server.shutdown()
 riga = [json.loads(l) for f in os.listdir(os.path.join(d, "log")) for l in open(os.path.join(d, "log", f))]
-assert [r.get("fold_rifiuto") for r in riga] == [None, "no", "no", None], riga
+assert [r.get("fold_rifiuto") for r in riga] == [None, "no", "no", None, "no"], riga
+assert [bool(r.get("fold_riserva")) for r in riga] == [False] * 4 + [True], riga
 print("ritento con l'originale: ok")

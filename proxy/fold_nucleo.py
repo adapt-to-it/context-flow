@@ -1,12 +1,12 @@
 """Funzioni pure del fold: risparmi, piegatura dei risultati dei tool, impronte e coda.
 
-Nessuno stato di modulo. Solo piega() scrive, e solo gli originali piegati in cartella.
+Nessuno stato di modulo. Solo piega() e livello2() scrivono, e solo in cartella: gli originali piegati o i turni chiusi.
 """
 import hashlib
 import json
 import os
 
-from fold_tipi import ID_VALIDO, INIZIO, NOTA, NOTA_INPUT, RIPETIBILE, RIPRISTINATO, SEGNO
+from fold_tipi import ID_VALIDO, INIZIO, NOTA, NOTA_INPUT, NOTA_TURNO, RIPETIBILE, RIPRISTINATO, SEGNO, SOGLIA_TURNO
 
 
 def _sgombra(x):
@@ -298,3 +298,147 @@ def segna(messages, indice, modello):
                 b["cache_control"] = dict(modello)
                 return i, 1
     return None
+
+
+# --- secondo livello: i turni vecchi si chiudono, restano messaggio dell'utente, testata, promemoria e finale
+
+_TIPI_ASSISTENTE = ("text", "tool_use", "thinking", "redacted_thinking")
+
+
+def inizi_turno(messages):
+    return [i for i, m in enumerate(messages) if _apre_turno(m)]
+
+
+def _turni(messages):
+    # (inizio, fine esclusa) di ogni turno; i messaggi prima del primo inizio non stanno in nessun turno
+    inizi = inizi_turno(messages)
+    return [(s, inizi[k + 1] if k + 1 < len(inizi) else len(messages)) for k, s in enumerate(inizi)]
+
+
+def _blocchi(m):
+    content = m.get("content")
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def _e_finale(m):
+    # assistant con un text e senza tool_use: la risposta che resta del turno
+    content = m.get("content")
+    if m.get("role") != "assistant":
+        return False
+    if isinstance(content, str):
+        return True
+    return (isinstance(content, list) and not any(isinstance(b, dict) and b.get("type") == "tool_use" for b in content)
+            and any(isinstance(b, dict) and b.get("type") == "text" for b in content))
+
+
+def _solo_testo(content):
+    return isinstance(content, str) or (
+        isinstance(content, list) and all(isinstance(b, dict) and b.get("type") == "text" for b in content))
+
+
+def _chiudibile(intermedi):
+    # ogni intermedio è di un tipo noto, e ogni tool_use ha il suo tool_result tra gli intermedi e viceversa
+    usi, risultati = [], []
+    for m in intermedi:
+        content = m.get("content")
+        if m.get("role") == "system":
+            continue
+        if m.get("role") == "assistant":
+            if isinstance(content, str):
+                continue
+            if not isinstance(content, list):
+                return False
+            for b in content:
+                if not isinstance(b, dict) or b.get("type") not in _TIPI_ASSISTENTE:
+                    return False
+                if b["type"] == "tool_use":
+                    if not isinstance(b.get("id"), str):
+                        return False
+                    usi.append(b["id"])
+            continue
+        if m.get("role") == "user" and isinstance(content, list):
+            for b in content:
+                if isinstance(b, dict) and b.get("type") == "tool_result":
+                    if not isinstance(b.get("tool_use_id"), str) or not _solo_testo(b.get("content")):
+                        return False
+                    risultati.append(b["tool_use_id"])
+                elif not (isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
+                          and b["text"].startswith("<system-reminder>")):
+                    return False
+            continue
+        return False
+    return sorted(usi) == sorted(risultati)
+
+
+def _chiusura(messages, s, e):
+    # (fine della testata, indice del finale, indici dei tolti, nome del file del turno) se il turno [s, e) si chiude
+    t = s + 1
+    while t < e and messages[t].get("role") == "system":
+        t += 1
+    f = e - 1
+    while f >= t and messages[f].get("role") == "system":
+        f -= 1
+    if f < t or not _e_finale(messages[f]) or not _chiudibile(messages[t:f]):
+        return None
+    tolti = [i for i in range(t, f) if messages[i].get("role") != "system"]
+    if not tolti:
+        return None
+    canonico_tolti = canonico([messages[i] for i in tolti])
+    if len(canonico_tolti) <= SOGLIA_TURNO:
+        return None
+    h = hashlib.sha1(canonico_tolti.encode("utf-8")).hexdigest()[:16]
+    return t, f, tolti, "turno_%s.json" % h
+
+
+def livello2(messages, da, F2, cartella, protetti=(), scrivi=True):
+    """Chiude i turni interi in [da, F2) che non iniziano in protetti: restano testata, promemoria e finale.
+    Ritorna (lista nuova con gli stessi oggetti, {"turni", "indici" dei tolti, "note": caratteri delle note}).
+    Non tocca messages. Con scrivi il dettaglio di ogni turno va in cartella, come file nuovo."""
+    nuovi, indici, note, turni = [], [], 0, 0
+    fine = 0
+    for s, e in _turni(messages):
+        if s < da or e > F2 or s in protetti:
+            continue
+        c = _chiusura(messages, s, e)
+        if c is None:
+            continue
+        t, f, tolti, nome = c
+        testo = json.dumps(_sgombra([messages[i] for i in tolti]), ensure_ascii=False, indent=1)
+        nota = NOTA_TURNO.format(n=len(tolti), path=os.path.join(cartella, nome))
+        if scrivi:
+            _scrivi(cartella, nome, testo)
+        nuovi.extend(messages[fine:t])
+        nuovi.append({"role": "system", "content": nota})
+        nuovi.extend(m for m in messages[t:f] if m.get("role") == "system")
+        fine = f
+        indici.extend(tolti)
+        note += len(nota)
+        turni += 1
+    nuovi.extend(messages[fine:])
+    return nuovi, {"turni": turni, "indici": indici, "note": note}
+
+
+def riletti(messages, cartella, recenti):
+    """Gli inizi dei turni di cui uno degli ultimi `recenti` turni ha riletto un file del fold: un risultato,
+    un input o il file di un turno chiuso."""
+    turni = _turni(messages)
+    origine = {}
+    for s, e in turni:
+        for m in messages[s:e]:
+            for b in _blocchi(m):
+                if b.get("type") == "tool_use" and isinstance(b.get("id"), str):
+                    origine[os.path.join(cartella, b["id"] + ".txt")] = s
+                    origine[os.path.join(cartella, b["id"] + ".input.json")] = s
+        c = _chiusura(messages, s, e)
+        if c is not None:
+            origine[os.path.join(cartella, c[3])] = s
+    ultimi = turni[max(0, len(turni) - recenti):] if recenti > 0 else []
+    letti = set()
+    for s, e in ultimi:
+        for m in messages[s:e]:
+            for b in _blocchi(m):
+                if b.get("type") == "tool_use" and isinstance(b.get("input"), dict):
+                    for v in b["input"].values():
+                        if isinstance(v, str) and v in origine:
+                            letti.add(origine[v])
+    return letti

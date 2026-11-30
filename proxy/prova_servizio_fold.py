@@ -287,4 +287,60 @@ rec, out = manda(carica(), segnata(sesta, sistema=2))
 assert out is None and rec["fold"].get("rotta"), "il blocco sopravvive al riavvio"
 rec, out = manda(m, segnata(quinta, sistema=2))
 assert out is not None and "rotta" not in rec["fold"], "le altre conversazioni continuano"
+
+# 18. secondo livello: a freddo i turni chiusi più vecchi si riducono a messaggio dell'utente e risposta finale
+def imposta(**voci):
+    percorso = os.path.join(BASE, "fold.json")
+    json.dump(dict({"sessioni": [S], "coda": 3000, "alta": 10000, "guadagno": 1000, "guadagno_turno": 1000, "minimo": 0,
+                    "freddo": 3600, "soglia": 800}, **voci), open(percorso, "w"))
+    imposta.t = getattr(imposta, "t", os.stat(percorso).st_mtime) + 10
+    os.utime(percorso, (imposta.t, imposta.t))
+def turno(i, testo):
+    return ([{"role": "user", "content": testo}] + coppia(i, 2) + coppia(i + 2, 2)
+            + [{"role": "assistant", "content": [{"type": "text", "text": "fatto " + testo}]}])
+def stato_di(rec):
+    return [c for k, c in json.load(open(os.path.join(BASE, "fold", S, "stato.json"))).items() if k.startswith(rec["fold"]["conv"])][0]
+imposta()
+lunga = []
+for j in range(5): lunga += turno(700 + 10 * j, "passo %d" % j)
+lunga.append({"role": "user", "content": "passo 5"})
+rec, out = manda(m, corpo(lunga))
+assert "turni2" not in rec["fold"], "a caldo il secondo livello non parte"
+adesso[0] += 4000
+risposta_e_domanda = lambda j: [{"role": "assistant", "content": [{"type": "text", "text": "risposta %d" % j}]}, {"role": "user", "content": "passo %d" % (j + 1)}]
+lunga2 = lunga + risposta_e_domanda(5)
+rec, out = manda(m, corpo(lunga2))
+inviati = json.loads(out)["messages"]
+assert rec["fold"]["motivo"] == "freddo" and rec["fold"]["turni2"] == 4 and rec["fold"]["L2"] == [0, 24] and rec["fold"]["tolti2"] > 0, rec["fold"]
+assert len(inviati) == len(lunga2) - 4 * 4 + 4, (len(inviati), len(lunga2))
+assert inviati[0]["content"] == "passo 0" and inviati[1]["role"] == "system" and "turno_" in inviati[1]["content"] and inviati[2]["content"][0]["text"] == "fatto passo 0"
+assert os.path.exists(inviati[1]["content"].split("file ")[1].split(": rileggilo")[0]) and stato_di(rec)["L2"] == [0, 24, []]
+rispondi(m, rec, 180, out)
+# a caldo la forma dei turni chiusi non cambia e F2 non avanza: il prefisso resta identico
+lunga3 = lunga2 + risposta_e_domanda(6)
+rec, out = manda(m, corpo(lunga3))
+assert rec["fold"]["motivo"] != "freddo" and rec["fold"]["turni2"] == 4 and json.loads(out)["messages"][:12] == inviati[:12] and stato_di(rec)["L2"][:2] == [0, 24]
+# 19. richiesta senza thread con la cronologia intera (compattazione): stessa forma, nessuno stato nuovo
+ombra.BIG_BODY = 1000
+def intera(messaggi):
+    return json.dumps({"model": "claude-opus-5-5", "system": "riassumi", "messages": messaggi}, ensure_ascii=False, separators=(",", ":")).encode()
+riassumi = lunga3 + [{"role": "assistant", "content": [{"type": "text", "text": "risposta 7"}]}, {"role": "user", "content": "riassumi tutto"}]
+prima_stato = stato_di(rec)
+rec2, out2 = manda(m, intera(riassumi))
+assert rec2["fold"]["intera"] and rec2["fold"]["come"] == "chiave" and rec2["fold"]["turni2"] == 4 and out2 is not None and len(out2) < len(intera(riassumi)) / 2, rec2["fold"]
+assert json.loads(out2)["messages"][:12] == inviati[:12] and stato_di(rec) == prima_stato
+rec2, out2 = manda(m, intera([{"role": "user", "content": "altro inizio"}] + riassumi[1:]))
+assert rec2["fold"]["come"] == "impronta" and out2 is not None, rec2["fold"]
+rec2, out2 = manda(m, intera([{"role": "user", "content": "mai vista " * 300}]))
+assert rec2["fold"] == {"intera": True, "conv": None, "come": None} and out2 is None, rec2["fold"]
+ombra.BIG_BODY = 300_000
+# 20. l'API rifiuta il secondo livello: passa la riserva (solo primo livello) e si spegne soltanto il secondo
+lunga4 = lunga3 + risposta_e_domanda(7)
+rec, out = manda(m, corpo(lunga4))
+r = m.riserva(rec)
+assert rec["fold"]["turni2"] == 4 and r is not None and len(json.loads(r)["messages"]) == len(lunga4) and m.riserva(rec) is None
+m.rifiutata(rec, 2)
+assert rec["fold"]["rifiutata"] == 2 and stato_di(rec)["senza_l2"] is True and not stato_di(rec).get("rotta")
+rec, out = manda(m, corpo(lunga4 + risposta_e_domanda(8)))
+assert "turni2" not in rec["fold"] and out is not None and len(json.loads(out)["messages"]) == len(lunga4) + 2, rec["fold"]
 print("fold in servizio: ok")

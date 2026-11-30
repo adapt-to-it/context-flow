@@ -383,6 +383,33 @@ le pieghe nuove.
 Da tenere d'occhio: il modello vede i propri comandi vecchi troncati con una nota. Se cominciasse a scrivere
 comandi troncati o a copiare la nota, la piega degli input va spenta (`"soglia_input": 0` in `fold.json`).
 
+### Secondo livello: i turni vecchi si chiudono (30 novembre 2026, in servizio)
+
+Di un turno chiuso restano il messaggio dell'utente, i promemoria di sistema e la risposta finale. I passi
+intermedi (chiamate ai tool e risultati, già piegati dal primo livello) vanno in
+`originali/turno_<impronta>.json` e al loro posto entra una nota di ruolo `system` con il percorso.
+
+- **Quando avanza:** solo a freddo (pausa oltre 60 minuti), quando la cache è scaduta e tutto si riscrive
+  comunque. Tra un avanzamento e l'altro la forma è fissa (intervallo e turni protetti stanno nello stato):
+  il prefisso resta identico e si rilegge dalla cache.
+- **Cosa non tocca:** gli ultimi 2 turni chiusi (`tieni2`), i turni di cui si è riletto un originale in
+  uno degli ultimi 3 turni (`recenti2`), i turni con passi sotto i 2.000 caratteri, quelli senza risposta
+  finale e quelli con blocchi che non sono testo, tool o thinking (immagini, documenti).
+- **Rete di sicurezza:** la richiesta col solo primo livello resta da parte (`riserva`); se l'API rifiuta
+  con un 400 la versione col secondo livello, il proxy manda la riserva e il secondo livello si spegne per
+  quella conversazione (`senza_l2`). Provata solo con un'API finta (`proxy/prova_ritento.py`).
+- **Richieste senza thread con la cronologia intera** (la compattazione): Claude Code le manda con tutti
+  gli originali, quindi su una conversazione piegata supererebbero la finestra. Il fold vi applica la forma
+  già decisa (stessa frontiera, nessun avanzamento). Non ancora vista dal vivo.
+
+Dal vivo su questa sessione (16:09, intervallo forzato a mano sui messaggi 441–507): 3 turni chiusi, 38
+messaggi tolti, richiesta accettata (200), nessun errore nel transcript. Il contesto scende di circa 8k
+token: poco, perché quei turni erano già piegati dal primo livello. La richiesta dopo rilegge tutti i 258k
+dalla cache. Un file `turno_….json` riletto con `Read` arriva intero. La prova ha riscritto 208k token a
+cache calda: in servizio non succede, perché il secondo livello avanza solo quando la cache è scaduta.
+
+Si spegne con `"livello2": false` in `fold.json`.
+
 ## 3. Cosa ha detto l'esperimento
 
 Fatto il 25 novembre 2026 con una seconda istanza del proxy sulla porta 47822 (`proxy/prova_fold.py`) e

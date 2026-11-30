@@ -150,4 +150,70 @@ m3 = [{"role": "system", "content": R}, {"role": "user", "content": R},
 o3 = copy.deepcopy(m3)
 assert n.risparmi(m3, d2, 800, True, PIU) == [0] * 7, n.risparmi(m3, d2, 800, True, PIU)
 assert n.piega(m3, 7, d2, 800, True, PIU)["tolti"] == 0 and m3 == o3
+
+# --- secondo livello: dei turni chiusi restano messaggio dell'utente, testata, promemoria e risposta finale
+import hashlib
+from fold_tipi import NOTA_TURNO, SOGLIA_TURNO
+_u = lambda t: {"role": "user", "content": t}
+_s = lambda t: {"role": "system", "content": t}
+_a = lambda *bl: {"role": "assistant", "content": list(bl)}
+_tx = lambda t: {"type": "text", "text": t}
+_tu = lambda i, **inp: {"type": "tool_use", "id": i, "name": "Read" if "file_path" in inp else "Bash", "input": inp}
+_tr = lambda i, t, *altri: {"role": "user", "content": [{"type": "tool_result", "tool_use_id": i, "content": t}] + list(altri)}
+def _storia():
+    return [_u("primo"), _s("testata"),                                                             # 0 1
+            _a(_tx("guardo"), _tu("t1", command="ls " * 400)), _tr("t1", "x" * 900), _s("a metà"),  # 2 3 4
+            _a(_tu("t2", command="pwd")), _tr("t2", "ok"), _a(_tx("risposta finale")),              # 5 6 7
+            _u("secondo"), _a(_tu("t3", command="echo " * 500)), _tr("t3", "y" * 2000),             # 8 9 10
+            _a(_tx("finale due")), _s("in coda"),                                                   # 11 12
+            _u("terzo"), _a(_tu("t4", command="z" * 3000)), _tr("t4", "w" * 3000),                  # 13 14 15: senza finale
+            _u("quarto"), _a(_tx("risposta"))]                                                      # 16 17
+def _nota(d2, tolti):
+    h = hashlib.sha1(n.canonico(tolti).encode()).hexdigest()[:16]
+    return os.path.join(d2, "turno_%s.json" % h)
+M = _storia(); prima = copy.deepcopy(M)
+assert n.inizi_turno(M) == [0, 8, 13, 16]
+d2 = os.path.join(tempfile.mkdtemp(), "o")
+nuovi, info = n.livello2(M, 0, 16, d2)
+assert M == prima, "livello2 non modifica la lista che riceve"
+f1, f2 = _nota(d2, [M[2], M[3], M[5], M[6]]), _nota(d2, [M[9], M[10]])
+n1, n2 = NOTA_TURNO.format(n=4, path=f1), NOTA_TURNO.format(n=2, path=f2)
+attesi = [M[0], M[1], _s(n1), M[4], M[7], M[8], _s(n2), M[11], M[12]] + M[13:]
+assert nuovi == attesi, [m["role"] for m in nuovi]
+assert all(x is y for x, y in zip(nuovi[:2] + nuovi[3:6] + nuovi[7:], attesi[:2] + attesi[3:6] + attesi[7:])), "stessi oggetti"
+assert info == {"turni": 2, "indici": [2, 3, 5, 6, 9, 10], "note": len(n1) + len(n2)}, info
+assert json.load(open(f1, encoding="utf-8")) == [M[2], M[3], M[5], M[6]] and json.load(open(f2, encoding="utf-8")) == [M[9], M[10]]
+assert stat.S_IMODE(os.stat(d2).st_mode) == 0o700
+# da e protetti limitano i turni toccati; scrivi False non scrive
+assert n.livello2(M, 8, 16, d2)[1]["indici"] == [9, 10] and n.livello2(M, 0, 13, d2, {8})[1]["indici"] == [2, 3, 5, 6]
+assert n.livello2(M, 0, 12, d2)[1]["indici"] == [2, 3, 5, 6], "il turno deve stare tutto prima di F2"
+d3 = os.path.join(tempfile.mkdtemp(), "o")
+assert n.livello2(M, 0, 16, d3, (), False)[1]["indici"] == [2, 3, 5, 6, 9, 10] and not os.path.exists(d3)
+# un punto di cache su un intermedio non cambia né la forma né il file
+M2 = _storia(); M2[3]["content"][0]["cache_control"] = {"type": "ephemeral"}
+assert n.livello2(M2, 0, 16, d2)[0][2] == _s(n1)
+# turni che non si chiudono: immagine in un risultato, blocco sconosciuto, testo dell'utente a metà, coppia spezzata, turno piccolo
+def _non(cambia):
+    X = _storia(); cambia(X)
+    return 2 not in n.livello2(X, 0, 16, d2, (), False)[1]["indici"]
+assert _non(lambda X: X[3]["content"][0].__setitem__("content", [{"type": "image", "source": {}}]))
+assert _non(lambda X: X[2]["content"].append({"type": "server_tool_use", "id": "s1"}))
+assert _non(lambda X: X[3]["content"].append(_tx("aspetta, cambia strada")))
+assert _non(lambda X: X[6]["content"][0].__setitem__("tool_use_id", "altro"))
+assert _non(lambda X: (X[2]["content"][1]["input"].__setitem__("command", "ls"), X[3]["content"][0].__setitem__("content", "x")))
+assert SOGLIA_TURNO > 100
+# ... e quelli che si chiudono lo stesso: promemoria accanto al risultato, thinking tra gli intermedi
+assert not _non(lambda X: X[3]["content"].append(_tx("<system-reminder>\nnota\n</system-reminder>")))
+assert not _non(lambda X: X[2]["content"].insert(0, {"type": "thinking", "thinking": "mm", "signature": "s"}))
+# riletti: i turni di cui un turno recente ha riletto un originale (risultato, input o il file del turno)
+def _con(*letture):
+    X = _storia()
+    for i, percorso in enumerate(letture):
+        X += [_u("ancora %d" % i), _a(_tu("r%d" % i, file_path=percorso)), _tr("r%d" % i, "letto"), _a(_tx("ok"))]
+    return X
+assert n.riletti(_con(os.path.join(d2, "t1.txt")), d2, 3) == {0}
+assert n.riletti(_con(os.path.join(d2, "t3.input.json")), d2, 3) == {8}
+assert n.riletti(_con(f2, os.path.join(d2, "t4.txt")), d2, 3) == {8, 13}
+assert n.riletti(_con(os.path.join(d2, "t1.txt"), "/tmp/altro.txt", "/tmp/b.txt"), d2, 2) == set(), "la rilettura è troppo vecchia"
+assert n.riletti(_con("/altrove/t1.txt"), d2, 3) == set()
 print("nucleo del fold: ok")

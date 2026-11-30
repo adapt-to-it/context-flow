@@ -225,12 +225,25 @@ class H(http.server.BaseHTTPRequestHandler):
                 except Exception:
                     rec["fold_rifiuto"] = ""
                 conn.close()
-                conn, r, rec["reused"], failed = upstream(self.command, self.path, raw or None, originali)
-                if r.status != 400 and hasattr(PIEGA, "rifiutata"):
-                    try:
-                        PIEGA.rifiutata(rec)
-                    except Exception as e:
-                        rec["fold_error"] = f"{type(e).__name__}: {e}"[:200]
+                alt = None  # una forma meno spinta della stessa richiesta, se il modulo ne ha una
+                try:
+                    alt = PIEGA.riserva(rec) if hasattr(PIEGA, "riserva") else None
+                    if alt is not None:
+                        conn, r, rec["reused"], failed = upstream(self.command, self.path, alt, hdrs)
+                        if r.status != 400:
+                            rec["fold_riserva"] = True
+                            PIEGA.rifiutata(rec, 2)
+                        else:
+                            conn.close()
+                except Exception as e:
+                    rec["fold_error"] = f"{type(e).__name__}: {e}"[:200]
+                if not rec.get("fold_riserva"):
+                    conn, r, rec["reused"], failed = upstream(self.command, self.path, raw or None, originali)
+                    if r.status != 400 and hasattr(PIEGA, "rifiutata"):
+                        try:
+                            PIEGA.rifiutata(rec)
+                        except Exception as e:
+                            rec["fold_error"] = f"{type(e).__name__}: {e}"[:200]
         except Exception as e:
             rec.update(status=502, error=type(e).__name__)
             self.send_error(502, "context-flow: API non raggiungibile")

@@ -16,7 +16,7 @@ if QUI not in sys.path:
     sys.path.insert(0, QUI)
 import fold_nucleo as nucleo  # noqa: E402
 import ombra  # noqa: E402
-from fold_tipi import ID_VALIDO, K_INIZIALE, K_MAX, K_MIN, PREDEFINITI, PUNTI_MAX  # noqa: E402
+from fold_tipi import ID_VALIDO, K_INIZIALE, K_MAX, K_MIN, PREDEFINITI, PUNTI_MAX, TTL_CACHE  # noqa: E402
 
 BASE = os.environ.get("CF_FOLD") or os.path.expanduser("~/.claude/context-flow")
 MAX_IDS = 20000  # identificativi di messaggio ricordati per ritrovare la conversazione di un continue
@@ -39,7 +39,7 @@ def ora():
 
 def _conv(chiave, F=0, impronta=None, k=K_INIZIALE, t=None):
     return {"chiave": chiave, "F": F, "impronta": impronta, "k": k, "t": t, "ctx": None, "car": [], "ris": [],
-            "forza": False, "t_provoca": None, "P": None, "rotta": False}
+            "forza": False, "t_provoca": None, "P": None, "rotta": False, "L2": [0, 0, []], "senza_l2": False}
 
 
 def _impostazioni():
@@ -90,6 +90,8 @@ def _convs(sessione):
             convs[chiave] = _conv(chiave, F=s["F"], impronta=s["impronta"], k=s["k"], t=s["t"])
             convs[chiave]["P"] = s.get("P")
             convs[chiave]["rotta"] = bool(s.get("rotta"))
+            convs[chiave]["L2"] = s.get("L2") or [0, 0, []]
+            convs[chiave]["senza_l2"] = bool(s.get("senza_l2"))
         _sessioni[sessione] = convs
     return _sessioni[sessione]
 
@@ -98,7 +100,8 @@ def _salva(sessione):
     # con _lock tenuto: scrittura atomica, cartella 700
     cartella = _cartella(sessione)
     os.makedirs(cartella, mode=0o700, exist_ok=True)
-    dati = {c: {"F": v["F"], "impronta": v["impronta"], "k": v["k"], "t": v["t"], "P": v["P"], "rotta": v.get("rotta", False)}
+    dati = {c: {"F": v["F"], "impronta": v["impronta"], "k": v["k"], "t": v["t"], "P": v["P"], "rotta": v.get("rotta", False),
+                "L2": v.get("L2") or [0, 0, []], "senza_l2": v.get("senza_l2", False)}
             for c, v in _sessioni[sessione].items()}
     percorso = os.path.join(cartella, "stato.json")
     tmp = percorso + ".tmp"
@@ -199,8 +202,9 @@ def _create(rec, sessione, cfg, body):
     ris, F, k = conv["ris"], conv["F"], conv["k"]
     azzerata = F > len(messaggi) or (F > 0 and nucleo.impronta(messaggi[F - 1]) != conv["impronta"])
     if azzerata:  # cronologia riscritta (o due conversazioni con lo stesso primo messaggio): si riparte da zero
-        F, conv["P"] = 0, None
+        F, conv["P"], conv["L2"] = 0, None, [0, 0, []]
     adesso = ora()
+    pausa = adesso - conv["t"] if conv["t"] is not None else 0
     # A inizio turno la frontiera è il messaggio dell'utente (coda zero): così la fine della richiesta coincide
     # con la frontiera e la voce di cache che Claude Code scrive lì resta valida. A metà turno: coda in token.
     inizio = _inizio_turno(messaggi) if cfg["turno"] else None
@@ -265,10 +269,33 @@ def _create(rec, sessione, cfg, body):
                     conv["P"] = [fatto[0], None]
         if riusabile:
             conv["P"] = list(cc)
+    # Secondo livello: dei turni chiusi prima di F2 restano messaggio dell'utente, promemoria e risposta finale.
+    # Avanza solo a freddo, quando tutto si riscrive comunque. Tra un avanzamento e l'altro la forma è fissa (da,
+    # F2 e i turni protetti stanno nello stato): il prefisso resta identico e si rilegge dalla cache. Si applica
+    # dopo aver segnato i punti di cache, che sono indici nella lista di Claude Code.
+    L2 = list(conv.get("L2") or [0, 0, []])
+    attivo2 = cfg["livello2"] and not conv.get("senza_l2")
+    if attivo2 and motivo == "freddo":
+        inizi = [i for i in nucleo.inizi_turno(messaggi) if i <= F]
+        F2n = inizi[-1 - cfg["tieni2"]] if len(inizi) > cfg["tieni2"] else 0
+        # da torna a zero solo se la cache è scaduta davvero; con `freddo` più corto di un'ora si avanza soltanto
+        L2 = [0 if pausa >= TTL_CACHE else L2[0], max(L2[1], F2n),
+              sorted(nucleo.riletti(messaggi, cartella, cfg["recenti2"]))]
+    due, riserva, inviati1, tolti2 = None, None, inviati, 0
+    if attivo2 and min(L2[1], F) > L2[0]:
+        nuovi, due = nucleo.livello2(messaggi, L2[0], min(L2[1], F), cartella, set(L2[2]), not asciutto)
+        if due["turni"]:
+            tolti2 = sum(car[i] - ris[i] for i in due["indici"]) - due["note"]
+            dopo -= tolti2
+            if not asciutto:
+                riserva = _bytes(body)  # la stessa richiesta col solo primo livello, se l'API rifiutasse il secondo
+                body["messages"] = nuovi
+                inviati = dopo
+    conv["L2"] = L2
     conv["F"], conv["impronta"], conv["forza"], conv["t"] = F, impronta, False, adesso
     _salva(sessione)
     _segui(rec, sessione, conv, inviati)
-    _seguite[id(rec)]["segnati"] = segnati
+    _seguite[id(rec)].update(segnati=segnati, riserva=riserva, inviati1=inviati1)
     rec["fold"] = {"conv": chiave[:8], "F": F, "motivo": motivo, "tolti": tolti, "blocchi": piegato["blocchi"],
                    "thinking": piegato["thinking"], "stima": int(k * dopo), "ms": round((ora() - t0) * 1000, 1)}
     rec["fold"]["punti"], rec["fold"]["segnati"] = esistenti, segnati
@@ -277,6 +304,8 @@ def _create(rec, sessione, cfg, body):
         if piegato.get(voce):
             rec["fold"][voce] = piegato[voce]
     rec["fold"]["dove"] = dove  # punti già presenti: livello alto, sistema, tool, messaggi
+    if due:
+        rec["fold"].update(turni2=due["turni"], tolti2=int(tolti2), L2=L2[:2])
     rec["fold"]["P"] = conv["P"][0] if isinstance(conv["P"], list) else conv["P"]
     if inizio is not None:
         rec["fold"]["turno"] = True
@@ -284,7 +313,7 @@ def _create(rec, sessione, cfg, body):
         rec["fold"]["azzerata"] = True
     if asciutto:
         rec["fold"]["asciutto"] = True
-    return _bytes(body) if (tolti or segnati) and not asciutto else None
+    return _bytes(body) if (tolti or segnati or riserva) and not asciutto else None
 
 
 def _continue(rec, sessione, cfg, body):
@@ -326,10 +355,47 @@ def _continue(rec, sessione, cfg, body):
     return _bytes(body) if provoca and not asciutto else None
 
 
+def _intera(rec, sessione, cfg, body):
+    # con _lock tenuto. Richiesta senza thread con la cronologia intera: di solito la compattazione. Claude Code
+    # la manda con tutti gli originali: se la conversazione è piegata, senza fold supererebbe la finestra del
+    # modello. Si applica la forma già decisa: stessa frontiera, nessun avanzamento, nessuno stato nuovo.
+    messaggi = body.get("messages") or []
+    convs = _convs(sessione)
+    conv, come = convs.get(nucleo.chiave(body)), "chiave"
+    if conv is None or not conv["F"]:
+        conv, come = None, None
+        for c in convs.values():  # il primo messaggio può essere diverso: si cerca la frontiera per impronta
+            if 0 < c["F"] <= len(messaggi) and nucleo.impronta(messaggi[c["F"] - 1]) == c["impronta"]:
+                conv, come = c, "impronta"
+                break
+    rec["fold"] = {"intera": True, "conv": conv["chiave"][:8] if conv else None, "come": come}
+    if conv is None or conv.get("rotta"):
+        return None
+    F = conv["F"]
+    if F > len(messaggi) or nucleo.impronta(messaggi[F - 1]) != conv["impronta"]:
+        rec["fold"]["diversa"] = True
+        return None
+    cartella = os.path.join(_cartella(sessione), "originali")
+    rec["fold"]["F"] = F
+    if not _reale(sessione, cfg):
+        ris = nucleo.risparmi(messaggi, cartella, cfg["soglia"], cfg["thinking"], _piu(cfg))
+        rec["fold"].update(tolti=sum(ris[:F]), asciutto=True)
+        return None
+    piegato = nucleo.piega(messaggi, F, cartella, cfg["soglia"], cfg["thinking"], _piu(cfg))
+    rec["fold"]["tolti"] = piegato["tolti"]
+    L2 = conv.get("L2") or [0, 0, []]
+    if cfg["livello2"] and not conv.get("senza_l2") and min(L2[1], F) > L2[0]:
+        body["messages"], due = nucleo.livello2(messaggi, L2[0], min(L2[1], F), cartella, set(L2[2]))
+        rec["fold"]["turni2"] = due["turni"]
+    return _bytes(body) if piegato["tolti"] else None
+
+
 def richiesta(rec, plain):
     """Chiamata da passante.py prima dell'inoltro: ritorna i byte da inviare, o None se la richiesta parte com'è."""
     ombra.richiesta(rec, plain)
-    if rec["path"] != "/v1/messages" or b'"thread":{"type":"c' not in plain:
+    if rec["path"] != "/v1/messages":
+        return None
+    if b'"thread":{"type":"c' not in plain and (len(plain) < ombra.BIG_BODY or b'"thread":{' in plain):
         return None
     with _lock:
         cfg = _impostazioni()
@@ -342,16 +408,34 @@ def richiesta(rec, plain):
             return _create(rec, sessione, cfg, body)
         if tipo == "continue":
             return _continue(rec, sessione, cfg, body)
+        if "thread" not in body:
+            return _intera(rec, sessione, cfg, body)
     return None
 
 
-def rifiutata(rec):
-    """Chiamata da passante.py quando l'API ha rifiutato (400) la richiesta modificata e poi accettato l'originale:
-    in quella conversazione il fold si ferma, finché non si toglie "rotta" da stato.json."""
+def riserva(rec):
+    """Chiamata da passante.py dopo un 400 sulla richiesta modificata: la stessa richiesta col solo primo livello,
+    se il secondo aveva tolto qualcosa. Altrimenti None, e riparte l'originale."""
     with _lock:
-        seguita = _seguite.pop(id(rec), None)
+        seguita = _seguite.get(id(rec))
+        return seguita.pop("riserva", None) if seguita else None
+
+
+def rifiutata(rec, livello=1):
+    """Chiamata da passante.py quando l'API ha rifiutato (400) la richiesta modificata e poi accettato l'originale:
+    in quella conversazione il fold si ferma, finché non si toglie "rotta" da stato.json. Con livello 2 è passata
+    la riserva: si spegne solo il secondo livello ("senza_l2")."""
+    with _lock:
         if isinstance(rec.get("fold"), dict):
-            rec["fold"]["rifiutata"] = True
+            rec["fold"]["rifiutata"] = True if livello == 1 else livello
+        if livello == 2:
+            seguita = _seguite.get(id(rec))
+            if seguita:
+                seguita["conv"]["senza_l2"], seguita["conv"]["L2"] = True, [0, 0, []]
+                seguita["inviati"] = seguita.get("inviati1", seguita["inviati"])
+                _salva(seguita["sessione"])
+            return
+        seguita = _seguite.pop(id(rec), None)
         if seguita:
             seguita["conv"]["rotta"] = True
             _salva(seguita["sessione"])
@@ -363,6 +447,8 @@ def risposta(rec, chunk):
         return
     with _lock:
         seguita = _seguite.get(id(rec))
+        if seguita:
+            seguita.pop("riserva", None)  # la risposta è cominciata: la riserva non serve più
         if seguita is None or seguita["rec"] is not rec:
             return
         buf = seguita["buf"] + chunk
