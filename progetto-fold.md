@@ -167,8 +167,14 @@ token di contesto:
 | Rilettura di un originale con `Read` | Riuscita, senza richiesta di permesso (modalità auto) |
 | Errori, avvisi nell'app | Nessuno |
 
-Non ancora visti dal vivo: un avanzamento della frontiera dopo l'attivazione, il 404 provocato, e la soglia
-di compattazione di Claude Code con l'`usage` sceso. Arrivano quando la sessione torna sopra 250k.
+Alle 13:00, dopo una pausa di oltre un'ora, il primo avanzamento a freddo: frontiera da 128 a 155 messaggi,
+24 risultati piegati e 37 thinking tolti, 211k token scritti (la cache era comunque scaduta) e il `continue`
+dopo ne legge 211k. Tre riletture di originali chieste dall'utente: riuscite, circa 4k token rientrati nel
+contesto. Un originale che era a sua volta il risultato di un `Read` torna con i numeri di riga doppi: è solo
+estetica.
+
+Non ancora visti dal vivo: l'avanzamento a caldo, il 404 provocato, e la soglia di compattazione di Claude
+Code con l'`usage` sceso. Arrivano quando la sessione torna sopra 250k.
 
 ## 3. Cosa ha detto l'esperimento
 
