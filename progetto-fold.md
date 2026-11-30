@@ -231,6 +231,14 @@ compattazione, 6 avrebbero avuto un contesto grezzo tra 389k e 569k e non avrebb
 tre compattazioni) avrebbe compattato una volta. È una stima da mediane, non una simulazione: dopo una
 compattazione reale il log non dice più come sarebbe cresciuto il contesto senza.
 
+**Misura al picco (30 novembre 2026, 11 compattazioni in 7 sessioni).** Con la cronologia intera della
+richiesta di compattazione il fold prima di una coda di 30k porta il contesto da 366k a 234k (mediana, 64%;
+tra 190k e 256k): toglie 131k, di cui 69k risultati e input dei tool e 53k thinking. Restano circa 60k di
+tool e prompt, 30k di coda e, prima della coda, 60k di messaggi `system`, 48k `user`, 30k `assistant`: ne
+sopravvive il 51%, non il 45% stimato dai `create`. La soglia si sposta quindi a circa 620k di contesto
+grezzo: la vita di una conversazione cresce di 1,8 volte. Le due sessioni con tre compattazioni l'una ne
+avrebbero avuta circa una.
+
 Politica scelta per il passo 3: coda 30k, soglia alta 250k, 404 provocato, guadagno minimo 20k, a freddo
 dopo 60 minuti. Non modellate: le riletture dei puntatori (ogni rilettura riporta token nel contesto) e i
 47k di messaggi di ruolo `system` vecchi, che sono il primo candidato per una v2.
