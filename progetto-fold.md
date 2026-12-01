@@ -612,6 +612,56 @@ principali in 24 sessioni. Prima = dal 24 novembre all'attivazione (76 ore con t
   23 novembre, tra 219k e 337k). Non so quando scatta: questa sessione ha avuto due pause più lunghe senza.
   Il fold non la evita.
 
+### La compattazione a riposo del client (studio del 1 dicembre 2026)
+
+È una funzione di Claude Code (2.1.330), separata dalla compattazione per soglia. Letta nel binario e
+confrontata con 7 giorni di log del proxy e con i transcript.
+
+**Come funziona.** A ogni fine turno il client arma un timer al 90% della vita della cache da un'ora:
+54 minuti dopo l'ultima attività. Quando scatta, se le condizioni valgono, manda una richiesta senza
+`thread` con tutta la conversazione e si fa scrivere un riassunto (circa 900 token di uscita). Il
+riassunto resta da parte; al primo messaggio dopo la pausa, anche giorni dopo, il client lo sostituisce
+alla cronologia (`compact_boundary` con `precomputed: true`, pochi millisecondi). Nell'app compare
+"Compacted using a summary written while you were away".
+
+**Condizioni** (ognuna, se manca, la salta): compattazione automatica attiva; `idleCompaction` e
+`precomputeCompactionEnabled` non spenti; cache da un'ora e ancora calda; timer in ritardo di meno di
+60 secondi (Mac sveglio); contesto di almeno 200.000 token (`CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`,
+minimo 100.000); nessuna richiesta più recente; stato dei limiti d'uso `allowed`; prefisso della
+richiesta invariato; sessione presidiata.
+
+**Misure (24 novembre – 1 dicembre).**
+- 21 richieste di riassunto, tutte tra 53,8 e 54,0 minuti dopo l'ultima attività, con contesti tra 199k
+  e 356k. Costano poco: leggono tutto dalla cache (2 casi su 21 l'hanno riscritta intera).
+- Su 60 pause oltre 56 minuti con contesto ≥200k e Mac sveglio, il riassunto è partito in 20 (una su
+  tre). Dal log non si vede cosa distingue le altre 40: ultima richiesta, stato della cache e traffico
+  nella pausa sono uguali. Il motivo sta in una delle condizioni che il proxy non vede (limiti d'uso,
+  prefisso, ritardo del timer).
+- Dal 17 novembre i transcript hanno 16 compattazioni di questo tipo, tra 207k e 346k: tutte sotto la
+  soglia dei 367k.
+
+**Perché ora conta di più.** Il fold tiene le conversazioni tra 150k e 290k: sotto la soglia dei 367k
+ma quasi sempre sopra i 200k. Quindi la compattazione a riposo diventa la via principale per cui una
+sessione piegata viene comunque compattata (un caso su 24 sessioni nelle prime 20 ore).
+
+**Come si evita.**
+1. `"idleCompaction": false` in `~/.claude/settings.json`: è l'interruttore ufficiale, descritto nello
+   schema delle impostazioni del client. Non provato dal vivo.
+2. `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` nell'`env` delle impostazioni, per esempio 300000: la lascia
+   come rete solo per i contesti che il fold non riesce a tenere bassi. Non provato che la variabile
+   letta dalle impostazioni arrivi al client.
+3. Dal proxy non c'è un modo pulito: la richiesta di riassunto si riconosce solo a posteriori e
+   rifiutarla farebbe comparire un errore.
+
+**Prezzo.** Senza compattazione a riposo, ogni ripresa dopo più di un'ora riscrive in cache la
+conversazione piegata (150–200k token) invece di circa 30k. È ciò che già succede in due pause lunghe
+su tre; in cambio la cronologia resta, e alla ripresa il fold avanza a freddo (primo e secondo livello).
+
+**Notato in passata.** `~/.claude/settings.json` ha `autoCompactWindow: 250000` (file modificato il 28
+novembre alle 15:34, non da questa sessione). Per ora non ha effetto visibile: le 9 compattazioni per
+soglia successive sono tutte a 367–369k. Se entrasse in vigore, la soglia cadrebbe vicino ai 250k
+della regola a caldo del fold.
+
 ## 4. Cosa non so ancora
 
 1. **La soglia segue i `usage` anche in discesa?** Con la cronologia locale intera e `usage` bassi,
