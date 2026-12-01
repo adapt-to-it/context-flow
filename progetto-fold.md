@@ -582,6 +582,36 @@ tutto, quindi chiudere i turni vecchi e preparare il punto di cache `A` non cost
 avviene a metà turno (a caldo o provocata) i turni si chiudono ma `A` non si prepara, e la chiusura a inizio
 turno aspetta comunque il primo avanzamento a freddo.
 
+### Fold su tutte le sessioni: le prime 20,7 ore (1 dicembre 2026, 14:30)
+
+Dal log del proxy e dai transcript, dalle 17:49 del 30 novembre: 12 ore con traffico, 727 richieste dei modelli
+principali in 24 sessioni. Prima = dal 24 novembre all'attivazione (76 ore con traffico, 15.772 richieste).
+
+| | Prima | Dopo |
+| --- | --- | --- |
+| Richieste oltre 250k / oltre 300k | 22,9% / 11,1% | 1,0% / 0 |
+| Contesto mediano, p90, massimo | 186k, 305k, 371k | 152k, 216k, 291k |
+| Compattazioni per dimensione (richieste senza thread oltre 350k) | 39 | 0 |
+| Token scritti sul traffico | 2,6% | 5,3% |
+| Costo pesato per richiesta | 18,3k | 22,8k (17,6k senza le prime pieghe) |
+
+- Errori del fold, rifiuti dell'API, errori nei transcript: 0. 404 provocati: 5, tutti a inizio turno e recuperati.
+- Cache: la richiesta dopo un avanzamento riscrive l'1,3% (mediana, 27 casi). Un avanzamento a inizio turno dopo
+  la prima piega legge il prefisso e scrive 17–28k. La prima piega di una conversazione scrive 70–190k: 17 casi,
+  il 30% dei token scritti. Si paga una volta per conversazione, quando supera `minimo`.
+- Stima del contesto contro `usage`: mediana 0,98 (0,89–1,09). Tempo del fold: 12 ms mediana, 131 ms massimo.
+- Secondo livello: su questa sessione, a freddo con `da` = 0, chiude 28–30 turni e toglie 181–189k caratteri
+  (il contesto alla ripresa è 191–198k invece di circa 270k). Nelle altre sessioni 1–6 turni, 1–47k caratteri.
+  La voce `prima2` è comparsa 7 volte. La chiusura a inizio turno (`turno2`) non è mai scattata: dopo la
+  preparazione nessuna conversazione ha avuto un altro avanzamento a inizio turno entro 50 minuti.
+- Riletture: 7 originali distinti su 786 salvati (4 in questa sessione, 3 input in un'altra).
+- **Compattazione precalcolata, non legata alla dimensione.** Sessione `ad155973`: ultima attività 20:43, alle
+  21:37 una richiesta senza thread con il contesto intero (222k, uscita 966 token), alla ripresa delle 22:25
+  `compact_boundary` con `trigger: auto`, `precomputed: true`, 221k → 30k, 81 ms. Claude Code prepara il riassunto
+  a sessione ferma, poco prima che scada la cache, e lo usa alla ripresa. Succedeva anche prima del fold (8 dal
+  23 novembre, tra 219k e 337k). Non so quando scatta: questa sessione ha avuto due pause più lunghe senza.
+  Il fold non la evita.
+
 ## 4. Cosa non so ancora
 
 1. **La soglia segue i `usage` anche in discesa?** Con la cronologia locale intera e `usage` bassi,
