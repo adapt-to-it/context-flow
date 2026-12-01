@@ -662,6 +662,15 @@ novembre alle 15:34, non da questa sessione). Per ora non ha effetto visibile: l
 soglia successive sono tutte a 367–369k. Se entrasse in vigore, la soglia cadrebbe vicino ai 250k
 della regola a caldo del fold.
 
+### Compattazione a riposo spenta (1 dicembre 2026, pomeriggio)
+
+Per decisione dell'utente: `"idleCompaction": false` in `~/.claude/settings.json` (copia di prima in
+`~/.claude/settings.json.prima-idle`; unica riga cambiata). Il client la legge con
+`ll("idleCompaction", true)` a ogni controllo, quindi dovrebbe valere anche per le sessioni aperte, ma non
+è verificato: vale di sicuro per le sessioni avviate dopo. Verifica nel log: dopo una pausa oltre 54
+minuti con contesto ≥200k non deve più comparire la richiesta senza `thread` con uscita di qualche
+migliaio di token, e alla ripresa il fold deve avanzare a freddo. Per riaccenderla: togliere la riga.
+
 ## 4. Cosa non so ancora
 
 1. **La soglia segue i `usage` anche in discesa?** Con la cronologia locale intera e `usage` bassi,
