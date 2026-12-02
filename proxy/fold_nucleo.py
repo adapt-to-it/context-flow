@@ -456,8 +456,9 @@ def _testo_utente(m):
 
 def livello3(messages, chiudi, cartella, scrivi=True):
     """Archivia interi i turni che iniziano con un messaggio di chiudi (per identità), tranne il primo e quello che
-    arriva a fine lista. Ogni turno va in un file lungo_<hash>.json; al suo posto, per ogni serie di turni consecutivi,
-    un messaggio di sistema con una riga per turno. Ritorna (lista nuova con gli stessi oggetti,
+    arriva a fine lista. Ogni turno va in un file lungo_<hash>.json; per ogni serie di turni consecutivi resta un
+    messaggio di sistema con una riga per turno, subito dopo il messaggio dell'utente che apre il turno seguente:
+    l'API accetta un messaggio system solo dopo uno user (o dopo altri system che seguono uno user). Ritorna (lista nuova con gli stessi oggetti,
     {"turni", "indici" dei tolti, "note": caratteri delle note}). Non tocca messages.
     Con scrivi i turni vanno in cartella, come file nuovi."""
     arch = []  # (inizio, fine esclusa, nome del file, testo del file, riga) di ogni turno da archiviare
@@ -481,8 +482,9 @@ def livello3(messages, chiudi, cartella, scrivi=True):
     for s, e, righe in gruppi:
         nota = NOTA_LUNGO + "".join(righe)
         nuovi.extend(messages[fine:s])
+        nuovi.append(messages[e])  # apre il turno seguente, che non si archivia: i gruppi finiscono prima di lui
         nuovi.append({"role": "system", "content": nota})
-        fine = e
+        fine = e + 1
         note += len(nota)
     nuovi.extend(messages[fine:])
     if scrivi:

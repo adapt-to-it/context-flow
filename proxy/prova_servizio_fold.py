@@ -411,6 +411,10 @@ testi = [x["content"][0]["text"] for x in inv if x["role"] == "user" and isinsta
 assert testi == ["ottava 0", "ottava 2", "ottava 5", "ottava 6", "ottava 7"], testi
 note = [x["content"] for x in inv if x["role"] == "system" and "lungo_" in x["content"]]
 assert len(note) == 2 and "ottava 1" in note[0] and "ottava 3" in note[1] and "ottava 4" in note[1], note
+prec = None  # regola dell'API: un messaggio system segue uno user, anche attraverso altri system
+for x in inv:
+    assert x["role"] != "system" or prec == "user", [y["role"] for y in inv]
+    prec = prec if x["role"] == "system" else x["role"]
 for riga in "\n".join(note).split("\n"):
     if "lungo_" in riga:
         f = riga.split("file ")[-1].split()[0] if "file " in riga else [w for w in riga.split() if "lungo_" in w][0]

@@ -696,7 +696,8 @@ Decisioni prese con l'utente: i turni vecchi non devono lasciare in contesto né
 a turno si accumulano); Haiku non parte sotto 200–220k, e per ora non parte affatto: si prova un segnale meccanico.
 
 - Sopra `soglia_lungo` (210k stimati) i turni chiusi vecchi vanno interi in `lungo_<hash>.json` e al loro posto
-  resta una nota `system` con una riga per turno (inizio della richiesta, percorso). Si archivia dal più vecchio
+  resta una nota `system` con una riga per turno (inizio della richiesta, percorso), subito dopo il messaggio
+  dell'utente che apre il turno seguente. Si archivia dal più vecchio
   finché la stima scende a `obiettivo_lungo` (150k): isteresi, non scatta a ogni turno.
 - Restano interi: il primo turno, gli ultimi `tieni_lungo` (3) chiusi e i turni che toccano gli stessi file
   (`file_path`, `path`, `notebook_path`) dei turni recenti: è il segnale di argomento ancora vivo.
@@ -706,6 +707,12 @@ a turno si accumulano); Haiku non parte sotto 200–220k, e per ora non parte af
 - La richiesta di compattazione riceve la stessa forma. Se l'API rifiuta, la riserva è il solo primo livello.
 - Da misurare nei log: quanto libera, quante volte rileggo un `lungo_`, se il segnale dei file sbaglia (in quel
   caso si passa a Haiku in sottofondo, sopra 200–220k).
+- Prime due prove dal vivo (2 dicembre, 11:50 e 12:01): l'API ha rifiutato entrambe con 400, "role 'system'
+  must follow a 'user' message or an 'assistant' message ending in a server tool result". La nota stava subito
+  dopo la risposta finale del turno precedente. È passata la riserva (solo primo livello), il secondo livello si è
+  spento in quelle conversazioni e questa sessione si è compattata a 383k. Corretto: la nota segue il messaggio
+  dell'utente del turno dopo, come già quelle del secondo livello; le prove controllano la regola dei ruoli.
+  Stima di quella richiesta prima del rifiuto: 44 turni archiviati, contesto da ~289k a 157k.
 
 ## 4. Cosa non so ancora
 
