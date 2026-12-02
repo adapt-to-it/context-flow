@@ -760,3 +760,19 @@ il 40–70% delle chiamate trovava una connessione pronta. Inoltre ogni richiest
 - se il DNS cade (Tailscale) si usa l'ultimo indirizzo buono dell'API; il certificato si controlla sul nome;
 - `t_fold` nel log: tempo del modulo sulla richiesta.
 Prova vera con curl via TLS: seconda richiesta sullo stesso tunnel, 0,17 s contro 0,35.
+
+## Strumenti aggiunti a metà conversazione e sotto-agenti (2 dic 2026, sera)
+
+**Rifiuto del fold lungo.** Due 400 dopo la correzione dell'ordine dei ruoli: *tool_addition/tool_removal references
+unknown tool*. Claude Code mette in cronologia messaggi system con blocchi `tool_addition` / `tool_removal`; il fold
+lungo archiviava l'aggiunta di uno strumento e lasciava in contesto la sua rimozione. Ora quei messaggi restano in
+contesto, subito dopo la nota del fold lungo, nel loro ordine (`STRUMENTI` in `fold_tipi.py`).
+
+**Sotto-agenti.** Claude Code compatta circa 33k sotto la finestra del modello: 365–367k Opus e Fable, 216–218k
+Sonnet, ~167k Haiku. Le quattro compattazioni del 2 dic erano di sotto-agenti Sonnet partiti in parallelo: da 74k
+(sistema e strumenti) a 216k in circa due minuti, in un solo turno, quasi tutto risultati di Read. Il fold li vedeva
+ma la soglia a caldo (250k) stava sopra il loro punto di compattazione. Ora le soglie in token (`alta`, `minimo`,
+`soglia_lungo`, `obiettivo_lungo`, `urgente`) si scalano sulla finestra del modello (`finestre`, base 400k): per
+Sonnet il fold a caldo scatta a 156k. Sopra `urgente` (300k, 187k per Sonnet) la pausa di 10 minuti tra due 404
+provocati non vale: un agente che risale in fretta viene piegato di nuovo prima della compattazione. Effetto dal vivo
+da misurare.

@@ -16,7 +16,7 @@ if QUI not in sys.path:
     sys.path.insert(0, QUI)
 import fold_nucleo as nucleo  # noqa: E402
 import ombra  # noqa: E402
-from fold_tipi import ID_VALIDO, K_INIZIALE, K_MAX, K_MIN, PREDEFINITI, PUNTI_MAX, TTL_CACHE  # noqa: E402
+from fold_tipi import FINESTRA_BASE, ID_VALIDO, K_INIZIALE, K_MAX, K_MIN, PREDEFINITI, PUNTI_MAX, SCALATE, TTL_CACHE  # noqa: E402
 
 BASE = os.environ.get("CF_FOLD") or os.path.expanduser("~/.claude/context-flow")
 MAX_IDS = 20000  # identificativi di messaggio ricordati per ritrovare la conversazione di un continue
@@ -472,7 +472,7 @@ def _continue(rec, sessione, cfg, body):
     lungo = (inizio is not None and cfg["livello2"] and cfg["lungo"] and not conv.get("senza_l2")
              and ctx + k * sum(conv["car"][-len(messaggi):]) >= max(cfg["soglia_lungo"], (conv.get("lungo_vuoto") or 0) + cfg["guadagno_turno"]))
     provoca = (cfg["provoca"] and not conv.get("rotta") and ctx >= soglie[0] and (risparmio >= soglie[1] or lungo)
-               and (conv["t_provoca"] is None or adesso - conv["t_provoca"] >= cfg["pausa_provoca"]))
+               and (conv["t_provoca"] is None or adesso - conv["t_provoca"] >= cfg["pausa_provoca"] or ctx >= cfg["urgente"]))
     if provoca:
         conv["t_provoca"] = adesso
         rec["fold"] = {"conv": conv["chiave"][:8], "provoca": True, "stima": int(ctx), "guadagno": int(risparmio)}
@@ -531,6 +531,14 @@ def _intera(rec, sessione, cfg, body):
     return _bytes(body) if piegato["tolti"] else None
 
 
+def _per_modello(cfg, modello):
+    # le soglie in token valgono per FINESTRA_BASE: con una finestra più piccola (Sonnet, Haiku) si riducono in proporzione
+    w = next((w for nome, w in (cfg.get("finestre") or {}).items() if isinstance(modello, str) and nome in modello), FINESTRA_BASE)
+    if w == FINESTRA_BASE:
+        return cfg
+    return dict(cfg, **{c: int(cfg[c] * w / FINESTRA_BASE) for c in SCALATE})
+
+
 def richiesta(rec, plain):
     """Chiamata da passante.py prima dell'inoltro: ritorna i byte da inviare, o None se la richiesta parte com'è."""
     ombra.richiesta(rec, plain)
@@ -544,6 +552,7 @@ def richiesta(rec, plain):
         if not _attiva(sessione, cfg):
             return None
         body = json.loads(plain)
+        cfg = _per_modello(cfg, body.get("model"))
         tipo = (body.get("thread") or {}).get("type")
         if tipo == "create":
             return _create(rec, sessione, cfg, body)

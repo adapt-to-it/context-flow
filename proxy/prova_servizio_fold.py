@@ -108,6 +108,17 @@ assert rec["fold"]["provoca"] is True and inviato["messages"] == delta[1:], rec[
 assert inviato["thread"]["previous_message_id"] not in (ident(4), None) and len(inviato["thread"]["previous_message_id"]) == len(ident(4))
 rec, out = manda(m, p)
 assert out is None, "un solo 404 provocato per pausa_provoca"
+# 6b. vicino alla compattazione la pausa non vale; le soglie si scalano sulla finestra del modello
+cfg0 = json.load(open(os.path.join(BASE, "fold.json")))
+json.dump(dict(cfg0, urgente=11000), open(os.path.join(BASE, "fold.json"), "w")); os.utime(os.path.join(BASE, "fold.json"), (1, 1))
+rec, out = manda(m, p)
+assert out is not None and rec["fold"]["provoca"], "sopra urgente si provoca anche durante la pausa"
+json.dump(cfg0, open(os.path.join(BASE, "fold.json"), "w")); os.utime(os.path.join(BASE, "fold.json"), (2, 2))
+c = m._impostazioni()
+s5 = m._per_modello(c, "claude-sonnet-5-5")
+assert s5["alta"] == c["alta"] * 250000 // 400000 and s5["urgente"] == 187500 and s5["guadagno"] == c["guadagno"], s5
+assert m._per_modello(c, "claude-opus-5-5") is c and m._per_modello(c, "ignoto") is c and m._per_modello(c, None) is c
+assert m._per_modello(c, "claude-haiku-5-5")["soglia_lungo"] == c["soglia_lungo"] // 2
 
 # 7. il create che Claude Code rimanda: avanza perché provocato
 rec, out = manda(m, corpo(storia))

@@ -46,7 +46,14 @@ PREDEFINITI = {
     "obiettivo_lungo": 150000,  # ... finché la stima non scende qui
     "tieni_lungo": 3,      # ... tranne gli ultimi turni chiusi e quelli che toccano i loro stessi file
     "soglia": 800,         # caratteri oltre i quali un risultato dei tool si piega
+    "urgente": 300000,     # sopra questo contesto la pausa tra due 404 provocati non vale: la compattazione è vicina
+    # finestra di contesto per famiglia di modello: le soglie in token (SCALATE) sono pensate per FINESTRA_BASE e
+    # si riducono in proporzione. Claude Code compatta circa 33k sotto la finestra: 367k Opus e Fable, 217k Sonnet,
+    # 167k Haiku (misurati sul log, 2 dic 2026). I sotto-agenti Sonnet salgono da 74k a 217k in due minuti.
+    "finestre": {"opus": 400000, "fable": 400000, "sonnet": 250000, "haiku": 200000},
 }
+FINESTRA_BASE = 400000
+SCALATE = ("alta", "minimo", "soglia_lungo", "obiettivo_lungo", "urgente")
 PUNTI_MAX = 4  # punti di cache (cache_control) che l'API accetta in una richiesta
 K_INIZIALE, K_MIN, K_MAX = 0.4, 0.2, 0.8  # token per carattere: stima di partenza e limiti della taratura
 
