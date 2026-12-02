@@ -478,4 +478,10 @@ adesso[0] += 10
 delta = [{"role": "assistant", "content": [{"type": "text", "text": "fatto decima 6"}]}, {"role": "user", "content": [{"type": "text", "text": "decima 7"}]}]
 rec, out = manda(m, corpo(delta, prev=ident(232)))
 assert not (rec.get("fold") or {}).get("provoca") and out is None, rec.get("fold")  # ora lo sa: niente 404 a vuoto
+# 26. dopo un riavvio del proxy il continue che segue l'ultima risposta si ricollega e può provocare il 404
+m = carica()
+imposta(lungo=True, soglia_lungo=300, obiettivo_lungo=0, tieni_lungo=2, guadagno_turno=1, minimo=0, pausa_provoca=0)
+delta = [{"role": "assistant", "content": [{"type": "text", "text": "fatto decima 7"}]}] + turno_f(1408, "decima 8", "/h8") + turno_f(1409, "decima 9", "/h9")[:1]
+rec, out = manda(m, corpo(delta, prev=ident(232)))
+assert rec["fold"].get("provoca") and rec["fold"].get("lungo"), rec.get("fold")
 print("fold in servizio: ok")

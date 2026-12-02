@@ -95,6 +95,10 @@ def _convs(sessione):
             convs[chiave]["senza_l2"] = bool(s.get("senza_l2"))
             convs[chiave]["A"], convs[chiave]["tA"] = s.get("A"), s.get("tA")
             convs[chiave]["L3"] = s.get("L3") or []
+            convs[chiave]["ctx"], convs[chiave]["lungo_vuoto"] = s.get("ctx"), s.get("lungo_vuoto")
+            if s.get("id"):  # dopo un riavvio il continue che segue l'ultima risposta si ricollega
+                convs[chiave]["ultimo_id"] = s["id"]
+                _ids.setdefault(s["id"], (sessione, convs[chiave]))
         _sessioni[sessione] = convs
     return _sessioni[sessione]
 
@@ -105,7 +109,8 @@ def _salva(sessione):
     os.makedirs(cartella, mode=0o700, exist_ok=True)
     dati = {c: {"F": v["F"], "impronta": v["impronta"], "k": v["k"], "t": v["t"], "P": v["P"], "rotta": v.get("rotta", False),
                 "L2": v.get("L2") or [0, 0, []], "senza_l2": v.get("senza_l2", False),
-                "A": v.get("A"), "tA": v.get("tA"), "L3": v.get("L3") or []}
+                "A": v.get("A"), "tA": v.get("tA"), "L3": v.get("L3") or [],
+                "id": v.get("ultimo_id"), "ctx": v.get("ctx"), "lungo_vuoto": v.get("lungo_vuoto")}
             for c, v in _sessioni[sessione].items()}
     percorso = os.path.join(cartella, "stato.json")
     tmp = percorso + ".tmp"
@@ -117,6 +122,7 @@ def _salva(sessione):
 def _ricorda(msg_id, sessione, conv):
     # con _lock tenuto
     _ids[msg_id] = (sessione, conv)
+    conv["ultimo_id"] = msg_id
     while len(_ids) > MAX_IDS:
         del _ids[next(iter(_ids))]
 
@@ -442,6 +448,9 @@ def _continue(rec, sessione, cfg, body):
     # con _lock tenuto
     prec = (body.get("thread") or {}).get("previous_message_id")
     noto = _ids.get(prec) if isinstance(prec, str) else None
+    if noto is None and isinstance(prec, str) and sessione not in _sessioni:
+        _convs(sessione)  # stato letto dal disco: registra l'ultimo id di ogni conversazione
+        noto = _ids.get(prec)
     if noto is None or noto[0] != sessione:
         return None
     conv = noto[1]
@@ -602,6 +611,7 @@ def risposta(rec, chunk):
         conv = seguita["conv"]
         conv["ctx"] = ctx = sum(int(u.group(1)) for u in usi)
         _ricorda(id_m.group(1).decode("ascii"), seguita["sessione"], conv)
+        _salva(seguita["sessione"])  # ultimo id e contesto sopravvivono a un riavvio del proxy
         inviati = seguita["inviati"]
         if inviati and K_MIN <= ctx / inviati <= K_MAX:
             conv["k"] = ctx / inviati
