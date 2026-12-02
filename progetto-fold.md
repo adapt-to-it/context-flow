@@ -671,6 +671,25 @@ Per decisione dell'utente: `"idleCompaction": false` in `~/.claude/settings.json
 minuti con contesto ≥200k non deve più comparire la richiesta senza `thread` con uscita di qualche
 migliaio di token, e alla ripresa il fold deve avanzare a freddo. Per riaccenderla: togliere la riga.
 
+### Compattazione con archivio unico (2 dicembre 2026, proposta)
+
+Dal 1° dicembre alle 9: 3.652 richieste, nessun errore del fold, 46 404 provocati tutti recuperati, nessuna
+compattazione a riposo. Due compattazioni per soglia: `c0439538` (fold attivo, 1,36M caratteri tolti, ma 367k
+lo stesso: turni lunghissimi senza risposta finale, il secondo livello ne chiude uno) e `e236918c` (mai piegata,
+da capire). La richiesta di compattazione di `c0439538` ha mandato 318k token non in cache e ha impiegato 101 s.
+
+Su 265 compattazioni dal 17 novembre: durata mediana 40 s, riassunto mediano 14k caratteri (circa 4k token).
+Il tempo va per lo più nello scrivere il riassunto, il resto nel rileggere il contesto senza cache.
+
+Proposta in due passi:
+1. **Archivio unico.** Sulla richiesta di compattazione il proxy sostituisce tutto tranne l'ultimo turno con un
+   indice dei turni (messaggio dell'utente e inizio della risposta finale) e il percorso di un file `archivio_<n>.md`
+   che contiene la parte tolta, con i fold dentro. Il riassunto del modello copre solo la coda. Nel primo `create`
+   dopo la compattazione il proxy aggiunge indice e percorso al messaggio di riassunto, così non dipendono dal modello.
+   Stima: input da ~300k a ~90k (tool e sistema restano), durata forse a metà. Non misurato.
+2. **Compattazione senza modello.** Il proxy risponde da sé con indice, percorso e ultimo turno: istantanea.
+   Richiede di sintetizzare una risposta in stream nel formato che Claude Code si aspetta; più rischioso.
+
 ## 4. Cosa non so ancora
 
 1. **La soglia segue i `usage` anche in discesa?** Con la cronologia locale intera e `usage` bassi,
