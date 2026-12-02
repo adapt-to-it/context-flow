@@ -690,6 +690,23 @@ Proposta in due passi:
 2. **Compattazione senza modello.** Il proxy risponde da sé con indice, percorso e ultimo turno: istantanea.
    Richiede di sintetizzare una risposta in stream nel formato che Claude Code si aspetta; più rischioso.
 
+### Fold lungo (2 dicembre 2026, in servizio)
+
+Decisioni prese con l'utente: i turni vecchi non devono lasciare in contesto né messaggio né risposta (2–3k token
+a turno si accumulano); Haiku non parte sotto 200–220k, e per ora non parte affatto: si prova un segnale meccanico.
+
+- Sopra `soglia_lungo` (210k stimati) i turni chiusi vecchi vanno interi in `lungo_<hash>.json` e al loro posto
+  resta una nota `system` con una riga per turno (inizio della richiesta, percorso). Si archivia dal più vecchio
+  finché la stima scende a `obiettivo_lungo` (150k): isteresi, non scatta a ogni turno.
+- Restano interi: il primo turno, gli ultimi `tieni_lungo` (3) chiusi e i turni che toccano gli stessi file
+  (`file_path`, `path`, `notebook_path`) dei turni recenti: è il segnale di argomento ancora vivo.
+- Si decide quando si riscrive comunque (freddo, provocato, primo) oppure a inizio turno, dove il fold lungo è
+  motivo da solo (`lungo`) se libera almeno `guadagno_turno` (20k). Un turno archiviato resta archiviato.
+- A inizio turno sono chiusi tutti i turni prima del messaggio dell'utente, anche oltre la frontiera del primo livello.
+- La richiesta di compattazione riceve la stessa forma. Se l'API rifiuta, la riserva è il solo primo livello.
+- Da misurare nei log: quanto libera, quante volte rileggo un `lungo_`, se il segnale dei file sbaglia (in quel
+  caso si passa a Haiku in sottofondo, sopra 200–220k).
+
 ## 4. Cosa non so ancora
 
 1. **La soglia segue i `usage` anche in discesa?** Con la cronologia locale intera e `usage` bassi,

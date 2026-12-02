@@ -40,7 +40,7 @@ def ora():
 def _conv(chiave, F=0, impronta=None, k=K_INIZIALE, t=None):
     return {"chiave": chiave, "F": F, "impronta": impronta, "k": k, "t": t, "ctx": None, "car": [], "ris": [],
             "forza": False, "t_provoca": None, "P": None, "rotta": False, "L2": [0, 0, []], "senza_l2": False,
-            "A": None, "tA": None}
+            "A": None, "tA": None, "L3": []}
 
 
 def _impostazioni():
@@ -94,6 +94,7 @@ def _convs(sessione):
             convs[chiave]["L2"] = s.get("L2") or [0, 0, []]
             convs[chiave]["senza_l2"] = bool(s.get("senza_l2"))
             convs[chiave]["A"], convs[chiave]["tA"] = s.get("A"), s.get("tA")
+            convs[chiave]["L3"] = s.get("L3") or []
         _sessioni[sessione] = convs
     return _sessioni[sessione]
 
@@ -104,7 +105,7 @@ def _salva(sessione):
     os.makedirs(cartella, mode=0o700, exist_ok=True)
     dati = {c: {"F": v["F"], "impronta": v["impronta"], "k": v["k"], "t": v["t"], "P": v["P"], "rotta": v.get("rotta", False),
                 "L2": v.get("L2") or [0, 0, []], "senza_l2": v.get("senza_l2", False),
-                "A": v.get("A"), "tA": v.get("tA")}
+                "A": v.get("A"), "tA": v.get("tA"), "L3": v.get("L3") or []}
             for c, v in _sessioni[sessione].items()}
     percorso = os.path.join(cartella, "stato.json")
     tmp = percorso + ".tmp"
@@ -228,6 +229,7 @@ def _create(rec, sessione, cfg, body):
     azzerata = F > len(messaggi) or (F > 0 and nucleo.impronta(messaggi[F - 1]) != conv["impronta"])
     if azzerata:  # cronologia riscritta (o due conversazioni con lo stesso primo messaggio): si riparte da zero
         F, conv["P"], conv["L2"], conv["A"] = 0, None, [0, 0, []], None
+        conv["L3"] = []
     adesso = ora()
     pausa = adesso - conv["t"] if conv["t"] is not None else 0
     primo = F == 0  # nulla di piegato finora: il primo avanzamento riscrive comunque tutta la conversazione
@@ -307,6 +309,52 @@ def _create(rec, sessione, cfg, body):
     due, nuovi = None, None
     if attivo2 and min(L2[1], F) > L2[0]:
         nuovi, due = nucleo.livello2(messaggi, L2[0], min(L2[1], F), cartella, set(L2[2]), not asciutto)
+    # Fold lungo: sopra `soglia_lungo` i turni chiusi vecchi, interi, vanno in un file e ne resta una riga.
+    # Si sceglie dal più vecchio, saltando il primo turno, gli ultimi `tieni_lungo` e quelli che toccano gli stessi
+    # file dei turni recenti (segnale di argomento ancora vivo), finché la stima scende a `obiettivo_lungo`.
+    # Un turno archiviato resta archiviato. Si decide quando si riscrive comunque (c'è un motivo) oppure a inizio turno:
+    # lì il fold lungo può essere il motivo stesso, se libera almeno `guadagno_turno`.
+    via2 = set(due["indici"]) if due else set()
+    inizi_t = nucleo.inizi_turno(messaggi)
+    fine_t = {s: (inizi_t[j + 1] if j + 1 < len(inizi_t) else len(messaggi)) for j, s in enumerate(inizi_t)}
+    peso = lambda s: sum(car[i] - (ris[i] if i < F else 0) for i in range(s, fine_t[s]) if i not in via2)
+    lim = max(F, inizio) if inizio is not None else F  # a inizio turno sono chiusi tutti i turni prima del messaggio
+    L3 = [s for s in (conv.get("L3") or []) if s in fine_t and fine_t[s] <= lim]
+    nuovi3, vivi3, tre, tolti3 = [], 0, None, 0
+    attivo3 = attivo2 and cfg["lungo"]
+    if attivo3 and (motivo or inizio is not None):
+        chiusi = [s for s in inizi_t if fine_t[s] <= lim]
+        recenti = chiusi[-cfg["tieni_lungo"]:] if cfg["tieni_lungo"] > 0 else []
+        da_recenti = recenti[0] if recenti else lim
+        stima3 = k * (dopo - sum(car[i] - ris[i] for i in via2) - sum(peso(s) for s in L3))
+        if stima3 >= cfg["soglia_lungo"]:
+            vivi = nucleo.file_toccati(messaggi, da_recenti, len(messaggi))
+            for s in chiusi[1:]:
+                if s >= da_recenti or stima3 <= cfg["obiettivo_lungo"]:
+                    break
+                if s in L3:
+                    continue
+                if vivi & nucleo.file_toccati(messaggi, s, fine_t[s]):
+                    vivi3 += 1
+                    continue
+                nuovi3.append(s)
+                stima3 -= k * peso(s)
+        if nuovi3 and not motivo:
+            if k * sum(peso(s) for s in nuovi3) >= cfg["guadagno_turno"]:
+                motivo = "lungo"
+            else:
+                nuovi3 = []
+        L3 = sorted(set(L3) | set(nuovi3))
+    if attivo3 and L3:
+        dentro = lambda i: i is not None and any(s <= i < fine_t[s] for s in L3)
+        if isinstance(conv["P"], list) and dentro(conv["P"][0]):
+            conv["P"] = None  # il punto stava in un turno archiviato: non si ritroverebbe più
+        if dentro(conv.get("A")):
+            conv["A"] = None
+        base = nuovi if nuovi is not None else messaggi
+        nuovi, tre = nucleo.livello3(base, [messaggi[s] for s in L3], cartella, not asciutto)
+        if tre["turni"]:
+            tolti3 = sum(peso(s) for s in L3) - tre["note"]
     if not asciutto and cfg["punti"] and F > 0 and modello and not conv.get("senza_punti"):
         liberi = PUNTI_MAX - esistenti
         P = [conv["P"], None] if isinstance(conv["P"], int) else conv["P"]  # [messaggio, blocco]
@@ -342,11 +390,16 @@ def _create(rec, sessione, cfg, body):
     if due and due["turni"]:
         tolti2 = sum(car[i] - ris[i] for i in due["indici"]) - due["note"]
         dopo -= tolti2
+    if tolti3:
+        dopo -= tolti3
+    if (due and due["turni"]) or tolti3:
         if not asciutto:
             riserva = _bytes(body)  # la stessa richiesta col solo primo livello, se l'API rifiutasse il secondo
             body["messages"] = nuovi
             inviati = dopo
     conv["L2"] = L2
+    if attivo3:
+        conv["L3"] = L3
     conv["F"], conv["impronta"], conv["forza"], conv["t"] = F, impronta, False, adesso
     _salva(sessione)
     _segui(rec, sessione, conv, inviati)
@@ -361,6 +414,8 @@ def _create(rec, sessione, cfg, body):
     rec["fold"]["dove"] = dove  # punti già presenti: livello alto, sistema, tool, messaggi
     if due:
         rec["fold"].update(turni2=due["turni"], tolti2=int(tolti2), L2=L2[:2])
+    if tre or vivi3:
+        rec["fold"].update(turni3=tre["turni"] if tre else 0, tolti3=int(tolti3), L3=len(L3), nuovi3=len(nuovi3), vivi3=vivi3)
     if conv.get("A") is not None:
         rec["fold"]["A"] = conv["A"]
     if blocchi2 is not None:
@@ -450,6 +505,10 @@ def _intera(rec, sessione, cfg, body):
     if cfg["livello2"] and not conv.get("senza_l2") and min(L2[1], F) > L2[0]:
         body["messages"], due = nucleo.livello2(messaggi, L2[0], min(L2[1], F), cartella, set(L2[2]))
         rec["fold"]["turni2"] = due["turni"]
+    L3 = [s for s in (conv.get("L3") or []) if s < len(messaggi)]
+    if cfg["livello2"] and cfg["lungo"] and not conv.get("senza_l2") and L3:
+        body["messages"], tre = nucleo.livello3(body["messages"], [messaggi[s] for s in L3], cartella)
+        rec["fold"]["turni3"] = tre["turni"]
     return _bytes(body) if piegato["tolti"] else None
 
 
@@ -495,6 +554,7 @@ def rifiutata(rec, livello=1):
             seguita = _seguite.get(id(rec))
             if seguita:
                 seguita["conv"]["senza_l2"], seguita["conv"]["L2"] = True, [0, 0, []]
+                seguita["conv"]["L3"] = []
                 seguita["inviati"] = seguita.get("inviati1", seguita["inviati"])
                 _salva(seguita["sessione"])
             return

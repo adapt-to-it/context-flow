@@ -41,7 +41,17 @@ PREDEFINITI = {
     "livello2_turno": False,  # chiude i turni anche a ogni inizio turno, uno alla volta (serve un punto di cache)
     "tieni_turno": 1,      # ... tranne gli ultimi turni chiusi: 1 = resta al primo livello il turno appena finito
     "blocchi_turno": 18,   # ... e solo se dal punto di cache vecchio al nuovo ci sono al più questi blocchi
+    "lungo": True,         # fold lungo: sopra soglia_lungo i turni chiusi vecchi, interi, vanno in un file (una riga ciascuno)
+    "soglia_lungo": 210000,   # ... quando la stima del contesto arriva qui
+    "obiettivo_lungo": 150000,  # ... finché la stima non scende qui
+    "tieni_lungo": 3,      # ... tranne gli ultimi turni chiusi e quelli che toccano i loro stessi file
     "soglia": 800,         # caratteri oltre i quali un risultato dei tool si piega
 }
 PUNTI_MAX = 4  # punti di cache (cache_control) che l'API accetta in una richiesta
 K_INIZIALE, K_MIN, K_MAX = 0.4, 0.2, 0.8  # token per carattere: stima di partenza e limiti della taratura
+
+# fold lungo (terzo livello): i turni vecchi interi vanno in un file, al loro posto una riga per turno
+NOTA_LUNGO = ("[context-flow: turni precedenti archiviati, uno per riga. Ogni file contiene il turno intero, "
+              "con i suoi fold: rileggilo con Read se ti serve.]")
+LINEA_LUNGO = "\n- {testo} → {path}"
+TESTO_LUNGO = 100  # caratteri della richiesta dell'utente che restano nella riga

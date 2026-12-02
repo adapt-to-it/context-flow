@@ -392,4 +392,59 @@ rec, out = manda(m, segnata(settima + apre7(5), sistema=2))
 assert rec["fold"]["motivo"] == "turno" and rec["fold"].get("turno2") and "prima2" not in rec["fold"], rec["fold"]
 assert rec["fold"]["L2"] == [0, 24] and rec["fold"]["blocchi2"] == 6 and stato_di(rec)["A"] == 23, (rec["fold"], stato_di(rec))
 assert canonici(out, 6) == canonici(prima, 6), "il prefisso fino al punto vecchio resta identico"
+# 23. fold lungo: sopra soglia i turni chiusi vecchi vanno interi in un file e ne resta una riga
+def turno_f(i, testo, f):
+    usi = [{"type": "tool_use", "id": "toolu_%03d" % i, "name": "Read", "input": {"file_path": f}}]
+    ris = [{"type": "tool_result", "tool_use_id": "toolu_%03d" % i, "content": ("riga %d " % i) * 400}]
+    return ([{"role": "user", "content": [{"type": "text", "text": testo}]},
+             {"role": "assistant", "content": [{"type": "text", "text": "ok"}] + usi}, {"role": "user", "content": ris},
+             {"role": "assistant", "content": [{"type": "text", "text": "fatto " + testo}]}])
+imposta(lungo=True, soglia_lungo=1000, obiettivo_lungo=0, tieni_lungo=2)
+ottava = []
+for j in range(7): ottava += turno_f(1200 + j, "ottava %d" % j, "/f6" if j == 2 else "/f%d" % j)
+ottava.append({"role": "user", "content": [{"type": "text", "text": "ottava 7"}]})
+rec, out = manda(m, corpo(ottava))
+inv = json.loads(out)["messages"]
+# il primo turno resta; il 2 tocca lo stesso file dell'ultimo (argomento vivo); restano gli ultimi due chiusi
+assert rec["fold"]["turni3"] == 3 and rec["fold"]["vivi3"] == 1 and stato_di(rec)["L3"] == [4, 12, 16], rec["fold"]
+testi = [x["content"][0]["text"] for x in inv if x["role"] == "user" and isinstance(x["content"], list) and x["content"][0].get("type") == "text"]
+assert testi == ["ottava 0", "ottava 2", "ottava 5", "ottava 6", "ottava 7"], testi
+note = [x["content"] for x in inv if x["role"] == "system" and "lungo_" in x["content"]]
+assert len(note) == 2 and "ottava 1" in note[0] and "ottava 3" in note[1] and "ottava 4" in note[1], note
+for riga in "\n".join(note).split("\n"):
+    if "lungo_" in riga:
+        f = riga.split("file ")[-1].split()[0] if "file " in riga else [w for w in riga.split() if "lungo_" in w][0]
+        assert os.path.exists(f.strip(":,.;()")), riga
+rispondi(m, rec, 210, out)
+# a caldo nel turno dopo: niente di nuovo da archiviare, il prefisso resta identico
+adesso[0] += 10
+rec, out2 = manda(m, corpo(ottava + [{"role": "assistant", "content": [{"type": "text", "text": "fatto ottava 7"}]}, {"role": "user", "content": [{"type": "text", "text": "ottava 8"}]}]))
+assert stato_di(rec)["L3"] == [4, 12, 16] and json.loads(out2)["messages"][:len(inv) - 1] == inv[:-1], rec["fold"]
+# la richiesta di compattazione riceve la stessa forma
+ombra.BIG_BODY = 1000
+rec2, out3 = manda(m, intera(ottava))
+assert rec2["fold"].get("intera") and json.loads(out3)["messages"][:10] == inv[:10], rec2["fold"]
+ombra.BIG_BODY = 300_000
+# 24. a inizio turno il fold lungo è motivo da solo, se libera abbastanza; altrimenti non tocca nulla
+imposta(lungo=True, soglia_lungo=1000, obiettivo_lungo=0, tieni_lungo=2, guadagno_turno=1)
+nona = []
+for j in range(6): nona += turno_f(1300 + j, "nona %d" % j, "/g%d" % j)
+nona.append({"role": "user", "content": [{"type": "text", "text": "nona 6"}]})
+rec, out = manda(m, corpo(nona))  # prima piega: si archivia insieme al resto
+assert rec["fold"]["turni3"] == 3 and stato_di(rec)["L3"] == [4, 8, 12], rec["fold"]
+rispondi(m, rec, 220, out)
+imposta(lungo=True, soglia_lungo=1000, obiettivo_lungo=0, tieni_lungo=2, guadagno_turno=10**9)
+adesso[0] += 10
+nona += [{"role": "assistant", "content": [{"type": "text", "text": "fatto nona 6"}]}, {"role": "user", "content": [{"type": "text", "text": "nona 7"}]}]
+rec, out = manda(m, corpo(nona))
+assert rec["fold"]["motivo"] is None and rec["fold"]["nuovi3"] == 0 and stato_di(rec)["L3"] == [4, 8, 12], rec["fold"]
+imposta(lungo=True, soglia_lungo=100, obiettivo_lungo=0, tieni_lungo=2, guadagno_turno=1)
+rispondi(m, rec, 221, out)
+adesso[0] += 10
+nona += [{"role": "assistant", "content": [{"type": "text", "text": "fatto nona 7"}]}, {"role": "user", "content": [{"type": "text", "text": "nona 8"}]}]
+rec, out = manda(m, corpo(nona))
+# a inizio turno sono chiusi anche i turni brevi 24 e 26 (gli ultimi due, intatti): si archiviano 16 e 20
+assert rec["fold"]["motivo"] == "lungo" and rec["fold"]["nuovi3"] == 2 and stato_di(rec)["L3"] == [4, 8, 12, 16, 20], rec["fold"]
+testi = [x["content"][0]["text"] for x in json.loads(out)["messages"] if x["role"] == "user" and isinstance(x["content"], list) and x["content"][0].get("type") == "text"]
+assert testi == ["nona 0", "nona 6", "nona 7", "nona 8"], testi
 print("fold in servizio: ok")

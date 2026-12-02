@@ -216,4 +216,39 @@ assert n.riletti(_con(os.path.join(d2, "t3.input.json")), d2, 3) == {8}
 assert n.riletti(_con(f2, os.path.join(d2, "t4.txt")), d2, 3) == {8, 13}
 assert n.riletti(_con(os.path.join(d2, "t1.txt"), "/tmp/altro.txt", "/tmp/b.txt"), d2, 2) == set(), "la rilettura è troppo vecchia"
 assert n.riletti(_con("/altrove/t1.txt"), d2, 3) == set()
+
+# --- fold lungo: i turni scelti, interi, vanno in un file; ogni serie di turni consecutivi diventa un messaggio system
+from fold_tipi import NOTA_LUNGO, LINEA_LUNGO
+def _lungo(d, msgs):
+    return os.path.join(d, "lungo_%s.json" % hashlib.sha1(n.canonico(msgs).encode()).hexdigest()[:16])
+M = _storia(); prima = copy.deepcopy(M)
+d4 = os.path.join(tempfile.mkdtemp(), "o")
+nuovi, info = n.livello3(M, [M[8], M[13]], d4)
+assert M == prima, "livello3 non modifica la lista che riceve"
+g1, g2 = _lungo(d4, M[8:13]), _lungo(d4, M[13:16])
+nota = NOTA_LUNGO + LINEA_LUNGO.format(testo="secondo", path=g1) + LINEA_LUNGO.format(testo="terzo", path=g2)
+assert nuovi == M[:8] + [_s(nota)] + M[16:], [m["role"] for m in nuovi]
+assert all(x is y for x, y in zip(nuovi[:8] + nuovi[9:], M[:8] + M[16:])), "stessi oggetti"
+assert info == {"turni": 2, "indici": list(range(8, 16)), "note": len(nota)}, info
+assert json.load(open(g1, encoding="utf-8")) == M[8:13] and json.load(open(g2, encoding="utf-8")) == M[13:16]
+assert stat.S_IMODE(os.stat(d4).st_mode) == 0o700
+# il primo turno e l'ultimo non si archiviano mai; conta l'identità del messaggio, non l'uguaglianza
+assert n.livello3(M, [M[0], M[16]], d4)[1]["turni"] == 0
+assert n.livello3(M, [copy.deepcopy(M[8])], d4)[1]["turni"] == 0
+# turni non consecutivi: due messaggi system
+nuovi, info = n.livello3(M, [M[8]], d4)
+assert nuovi == M[:8] + [_s(NOTA_LUNGO + LINEA_LUNGO.format(testo="secondo", path=g1))] + M[13:] and info["indici"] == list(range(8, 13))
+d5 = os.path.join(tempfile.mkdtemp(), "o")
+assert n.livello3(M, [M[8], M[13]], d5, False)[1]["turni"] == 2 and not os.path.exists(d5)
+# testo della riga: senza promemoria, spazi compressi, al più TESTO_LUNGO caratteri
+X = [_u("primo"), _a(_tx("r")),
+     {"role": "user", "content": [_tx("<system-reminder>\nx\n</system-reminder>"), _tx("  riga uno\n\n riga   due " + "k" * 200)]},
+     _a(_tx("ok")), _u("ultimo"), _a(_tx("fine"))]
+riga = n.livello3(X, [X[2]], d5, False)[0][2]["content"]
+assert riga == NOTA_LUNGO + LINEA_LUNGO.format(testo=("riga uno riga due " + "k" * 200)[:100], path=_lungo(d5, X[2:4])), riga
+# file toccati: i percorsi negli input dei tool, tra due indici
+Y = [_u("a"), _a(_tu("r1", file_path="/p/a.py")), _tr("r1", "ok"), _a(_tx("ok")),
+     _u("b"), _a(_tu("r2", path="/p/b"), _tu("r3", notebook_path="/p/c.ipynb"), _tu("r4", command="ls /p/z")), _tr("r2", "ok"), _a(_tx("ok"))]
+assert n.file_toccati(Y, 0, 4) == {"/p/a.py"} and n.file_toccati(Y, 4, 8) == {"/p/b", "/p/c.ipynb"}
+assert n.file_toccati(Y, 0, 8) == {"/p/a.py", "/p/b", "/p/c.ipynb"} and n.file_toccati(Y, 2, 4) == set()
 print("nucleo del fold: ok")

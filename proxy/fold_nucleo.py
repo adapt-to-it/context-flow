@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 
-from fold_tipi import ID_VALIDO, INIZIO, NOTA, NOTA_INPUT, NOTA_TURNO, RIPETIBILE, RIPRISTINATO, SEGNO, SOGLIA_TURNO
+from fold_tipi import ID_VALIDO, INIZIO, LINEA_LUNGO, NOTA, NOTA_INPUT, NOTA_LUNGO, NOTA_TURNO, RIPETIBILE, RIPRISTINATO, SEGNO, SOGLIA_TURNO, TESTO_LUNGO
 
 
 def _sgombra(x):
@@ -441,4 +441,64 @@ def riletti(messages, cartella, recenti):
                     for v in b["input"].values():
                         if isinstance(v, str) and v in origine:
                             letti.add(origine[v])
+    return letti
+
+
+# --- terzo livello: i turni scelti, interi, vanno in un file; al loro posto una riga per turno
+
+def _testo_utente(m):
+    # il testo dell'utente che apre il turno, senza promemoria, con gli spazi compressi
+    content = m.get("content")
+    pezzi = [content] if isinstance(content, str) else [b.get("text") for b in _blocchi(m) if b.get("type") == "text"]
+    testi = [t for t in pezzi if isinstance(t, str) and not t.startswith("<system-reminder>")]
+    return " ".join(" ".join(testi).split())[:TESTO_LUNGO]
+
+
+def livello3(messages, chiudi, cartella, scrivi=True):
+    """Archivia interi i turni che iniziano con un messaggio di chiudi (per identità), tranne il primo e quello che
+    arriva a fine lista. Ogni turno va in un file lungo_<hash>.json; al suo posto, per ogni serie di turni consecutivi,
+    un messaggio di sistema con una riga per turno. Ritorna (lista nuova con gli stessi oggetti,
+    {"turni", "indici" dei tolti, "note": caratteri delle note}). Non tocca messages.
+    Con scrivi i turni vanno in cartella, come file nuovi."""
+    arch = []  # (inizio, fine esclusa, nome del file, testo del file, riga) di ogni turno da archiviare
+    for k, (s, e) in enumerate(_turni(messages)):
+        if k == 0 or e == len(messages) or not any(messages[s] is c for c in chiudi):
+            continue
+        turno = messages[s:e]
+        h = hashlib.sha1(canonico(turno).encode("utf-8")).hexdigest()[:16]
+        nome = "lungo_%s.json" % h
+        testo = json.dumps(_sgombra(turno), ensure_ascii=False, indent=1)
+        riga = LINEA_LUNGO.format(testo=_testo_utente(messages[s]), path=os.path.join(cartella, nome))
+        arch.append((s, e, nome, testo, riga))
+    gruppi = []  # [inizio, fine esclusa, righe] di ogni serie di turni consecutivi
+    for s, e, _, _, riga in arch:
+        if gruppi and gruppi[-1][1] == s:
+            gruppi[-1][1] = e
+            gruppi[-1][2].append(riga)
+        else:
+            gruppi.append([s, e, [riga]])
+    nuovi, fine, note = [], 0, 0
+    for s, e, righe in gruppi:
+        nota = NOTA_LUNGO + "".join(righe)
+        nuovi.extend(messages[fine:s])
+        nuovi.append({"role": "system", "content": nota})
+        fine = e
+        note += len(nota)
+    nuovi.extend(messages[fine:])
+    if scrivi:
+        for _, _, nome, testo, _ in arch:
+            _scrivi(cartella, nome, testo)
+    indici = [i for s, e, _, _, _ in arch for i in range(s, e)]
+    return nuovi, {"turni": len(arch), "indici": indici, "note": note}
+
+
+def file_toccati(messages, i, j):
+    # i percorsi di file negli input dei tool_use tra i e j (j escluso)
+    letti = set()
+    for m in messages[i:j]:
+        for b in _blocchi(m):
+            if b.get("type") == "tool_use" and isinstance(b.get("input"), dict):
+                for k in ("file_path", "path", "notebook_path"):
+                    if isinstance(b["input"].get(k), str):
+                        letti.add(b["input"][k])
     return letti
