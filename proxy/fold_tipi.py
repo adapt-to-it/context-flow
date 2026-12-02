@@ -53,5 +53,6 @@ K_INIZIALE, K_MIN, K_MAX = 0.4, 0.2, 0.8  # token per carattere: stima di parten
 # fold lungo (terzo livello): i turni vecchi interi vanno in un file, al loro posto una riga per turno
 NOTA_LUNGO = ("[context-flow: turni precedenti archiviati, uno per riga. Ogni file contiene il turno intero, "
               "con i suoi fold: rileggilo con Read se ti serve.]")
+STRUMENTI = ("tool_addition", "tool_removal")  # blocchi dei messaggi system che cambiano gli strumenti
 LINEA_LUNGO = "\n- {testo} → {path}"
 TESTO_LUNGO = 100  # caratteri della richiesta dell'utente che restano nella riga

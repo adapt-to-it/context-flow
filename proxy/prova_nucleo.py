@@ -256,6 +256,13 @@ X = [_u("primo"), _a(_tx("r")),
      _a(_tx("ok")), _u("ultimo"), _a(_tx("fine"))]
 riga = n.livello3(X, [X[2]], d5, False)[0][3]["content"]
 assert riga == NOTA_LUNGO + LINEA_LUNGO.format(testo=("riga uno riga due " + "k" * 200)[:100], path=_lungo(d5, X[2:4])), riga
+# i messaggi che aggiungono o tolgono strumenti restano in contesto, dopo la nota, nel loro ordine
+add = {"role": "system", "content": [_tx("<system-reminder>nuovi</system-reminder>"), {"type": "tool_addition", "tool": {"type": "custom", "definition": {"name": "T"}}}]}
+rem = {"role": "system", "content": [{"type": "tool_removal", "tool_name": "T"}]}
+Z = [_u("primo"), _a(_tx("r")), _u("secondo"), add, _a(_tx("ok")), _u("terzo"), rem, _a(_tx("ok")), _u("quarto"), _a(_tx("fine"))]
+nuovi, info = n.livello3(Z, [Z[2]], d5, False)
+assert nuovi == Z[:2] + [Z[5], _s(NOTA_LUNGO + LINEA_LUNGO.format(testo="secondo", path=_lungo(d5, Z[2:5]))), add] + Z[6:], [m["role"] for m in nuovi]
+assert nuovi[4] is add and _valida(nuovi) and info["indici"] == [2, 4], info
 # file toccati: i percorsi negli input dei tool, tra due indici
 Y = [_u("a"), _a(_tu("r1", file_path="/p/a.py")), _tr("r1", "ok"), _a(_tx("ok")),
      _u("b"), _a(_tu("r2", path="/p/b"), _tu("r3", notebook_path="/p/c.ipynb"), _tu("r4", command="ls /p/z")), _tr("r2", "ok"), _a(_tx("ok"))]

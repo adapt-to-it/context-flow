@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 
-from fold_tipi import ID_VALIDO, INIZIO, LINEA_LUNGO, NOTA, NOTA_INPUT, NOTA_LUNGO, NOTA_TURNO, RIPETIBILE, RIPRISTINATO, SEGNO, SOGLIA_TURNO, TESTO_LUNGO
+from fold_tipi import ID_VALIDO, INIZIO, LINEA_LUNGO, NOTA, NOTA_INPUT, NOTA_LUNGO, NOTA_TURNO, RIPETIBILE, RIPRISTINATO, SEGNO, SOGLIA_TURNO, STRUMENTI, TESTO_LUNGO
 
 
 def _sgombra(x):
@@ -472,6 +472,8 @@ def livello3(messages, chiudi, cartella, scrivi=True):
         riga = LINEA_LUNGO.format(testo=_testo_utente(messages[s]), path=os.path.join(cartella, nome))
         arch.append((s, e, nome, testo, riga))
     gruppi = []  # [inizio, fine esclusa, righe] di ogni serie di turni consecutivi
+    # i messaggi che aggiungono o tolgono strumenti restano in contesto: l'API rifiuta una tool_removal
+    # (o una tool_addition) che nomina uno strumento di cui non vede più l'aggiunta
     for s, e, _, _, riga in arch:
         if gruppi and gruppi[-1][1] == s:
             gruppi[-1][1] = e
@@ -484,14 +486,20 @@ def livello3(messages, chiudi, cartella, scrivi=True):
         nuovi.extend(messages[fine:s])
         nuovi.append(messages[e])  # apre il turno seguente, che non si archivia: i gruppi finiscono prima di lui
         nuovi.append({"role": "system", "content": nota})
+        nuovi.extend(m for m in messages[s:e] if _strumenti(m))
         fine = e + 1
         note += len(nota)
     nuovi.extend(messages[fine:])
     if scrivi:
         for _, _, nome, testo, _ in arch:
             _scrivi(cartella, nome, testo)
-    indici = [i for s, e, _, _, _ in arch for i in range(s, e)]
+    indici = [i for s, e, _, _, _ in arch for i in range(s, e) if not _strumenti(messages[i])]
     return nuovi, {"turni": len(arch), "indici": indici, "note": note}
+
+
+def _strumenti(m):
+    # messaggio system che aggiunge o toglie strumenti a metà conversazione
+    return m.get("role") == "system" and any(b.get("type") in STRUMENTI for b in _blocchi(m))
 
 
 def file_toccati(messages, i, j):
