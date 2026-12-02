@@ -748,3 +748,15 @@ I quattro criteri di `startfromhere.md`, più due numeri che il proxy sa già mi
 
 - compattazioni a soglia per giorno (oggi 8 in 30,8 ore): devono andare a zero;
 - token riscritti alle riprese a freddo (oggi 4,6M in 30,8 ore): devono scendere quanto il fold.
+
+## Latenza del proxy (2 dic 2026)
+
+Misura sul log di due giorni: il lavoro del proxy è trascurabile, il costo stava nelle connessioni. Con una connessione
+all'API già aperta la prima risposta arriva in ~0,25 s, con una nuova in ~0,4–0,55 s; all'avvio di una sessione solo
+il 40–70% delle chiamate trovava una connessione pronta. Inoltre ogni richiesta chiudeva il tunnel con Claude Code
+(nuovo CONNECT, nuovo TLS locale, netstat). Correzioni in `passante.py`:
+- la connessione con Claude Code resta viva (si chiude solo dopo errori, interruzioni, upgrade o 10 minuti fermi);
+- una connessione all'API ferma resta buona 90 s invece di 20, e a ogni tunnel nuovo se ne apre una in anticipo;
+- se il DNS cade (Tailscale) si usa l'ultimo indirizzo buono dell'API; il certificato si controlla sul nome;
+- `t_fold` nel log: tempo del modulo sulla richiesta.
+Prova vera con curl via TLS: seconda richiesta sullo stesso tunnel, 0,17 s contro 0,35.

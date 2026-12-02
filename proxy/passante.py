@@ -16,6 +16,8 @@ UPSTREAM = "api.anthropic.com"
 HOP = {"host", "content-length", "accept-encoding", "connection", "transfer-encoding", "keep-alive", "expect",
        "proxy-connection", "proxy-authorization"}
 IDLE, LOCK = collections.deque(), threading.Lock()  # connessioni all'API pronte al riuso: (connessione, ora)
+RIUSO = 90  # secondi in cui una connessione all'API ferma resta buona (prima 20: troppe aperture nuove)
+ADDR = []  # ultimo indirizzo risolto dell'API, per quando il DNS cade (Tailscale)
 NAMES = {}  # pid -> eseguibili del client e di suo padre, letti una volta sola per processo
 TLS = None
 if os.path.exists(os.path.join(CERTS, "leaf.pem")):
@@ -78,6 +80,35 @@ def relay(a, b):
         return n
 
 
+def apri(addr, timeout=None, source_address=None, **kw):
+    """Come socket.create_connection, ma se il DNS non risponde usa l'ultimo indirizzo buono.
+    Il certificato si controlla comunque sul nome dell'API: un indirizzo vecchio sbagliato fallisce, non inganna."""
+    try:
+        s = socket.create_connection(addr, timeout, source_address, **kw)
+        ADDR[:] = [s.getpeername()[0]]
+        return s
+    except socket.gaierror:
+        if not ADDR:
+            raise
+        return socket.create_connection((ADDR[0], addr[1]), timeout, source_address, **kw)
+
+
+def nuova():
+    conn = http.client.HTTPSConnection(UPSTREAM, timeout=900)
+    conn._create_connection = apri
+    return conn
+
+
+def scalda():
+    """Apre in anticipo una connessione all'API mentre Claude Code fa il suo TLS col proxy."""
+    try:
+        conn = nuova()
+        conn.connect()
+        IDLE.append((conn, time.time()))
+    except OSError:
+        pass
+
+
 def upstream(method, path, body, headers):
     """Invia all'API. Riusa una connessione recente; se quella è morta riprova con un'altra.
 
@@ -92,11 +123,11 @@ def upstream(method, path, body, headers):
         except IndexError:
             conn, parked = None, 0
         # scaduta, oppure l'API l'ha già chiusa (un socket fermo che diventa leggibile è una chiusura)
-        if conn and (time.time() - parked > 20 or conn.sock is None or select.select([conn.sock], [], [], 0)[0]):
+        if conn and (time.time() - parked > RIUSO or conn.sock is None or select.select([conn.sock], [], [], 0)[0]):
             conn.close()
             continue
         reused = conn is not None
-        conn = conn or http.client.HTTPSConnection(UPSTREAM, timeout=900)
+        conn = conn or nuova()
         phase = "invio"
         try:
             conn.request(method, path, body=body, headers=headers)
@@ -140,6 +171,8 @@ class H(http.server.BaseHTTPRequestHandler):
         mine = rec["pc"] is not None and not rec["ua"]
         try:
             if host == UPSTREAM and TLS and mine:  # da qui le richieste arrivano in chiaro a do_POST
+                if len(IDLE) < 2:
+                    threading.Thread(target=scalda, daemon=True).start()
                 pid = peer_pid(self.client_address[1])
                 if pid not in NAMES:  # ora, perché un client che rifiuta il certificato esce subito
                     NAMES.clear() if len(NAMES) > 2000 else None
@@ -152,6 +185,7 @@ class H(http.server.BaseHTTPRequestHandler):
                     rec.update(pid=pid, client=NAMES[pid])
                     raise
                 self.rfile, self.wfile = self.connection.makefile("rb"), self.connection.makefile("wb")
+                self.connection.settimeout(600)  # connessione tenuta viva: ferma da 10 minuti, si chiude
                 self.close_connection = False
                 return
             up = socket.create_connection((host.strip("[]"), int(port)), timeout=30)
@@ -193,7 +227,6 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path == "/context-flow/salute":
             return self.send_error(200, "ok")
         t0 = time.time()
-        self.close_connection = True
         raw = self.body()
         rec = {"t": round(t0, 3), "method": self.command, "path": self.path.split("?")[0],
                "session": self.headers.get("x-claude-code-session-id"), "bytes": len(raw),
@@ -201,6 +234,7 @@ class H(http.server.BaseHTTPRequestHandler):
         seen = b""
         try:
             if self.headers.get("upgrade"):
+                self.close_connection = True
                 rec["relayed"] = self.upgrade(raw)
                 rec["dur"] = round(time.time() - t0, 3)
                 return log(rec)
@@ -209,11 +243,13 @@ class H(http.server.BaseHTTPRequestHandler):
             sent, originali = raw, hdrs
             if PIEGA:  # il modulo vede solo il corpo; se sbaglia parte l'originale
                 try:
+                    tf = time.time()
                     new = PIEGA.richiesta(rec, gzip.decompress(raw) if self.headers.get("content-encoding") == "gzip" else raw)
                     if new is not None:
                         sent, hdrs = new, {k: v for k, v in hdrs.items() if k.lower() != "content-encoding"}
                 except Exception as e:
                     rec["fold_error"] = f"{type(e).__name__}: {e}"[:200]
+                rec["t_fold"] = round(time.time() - tf, 3)
             conn, r, rec["reused"], failed = upstream(self.command, self.path, sent or None, hdrs)
             if failed:
                 rec["retried"] = failed
@@ -246,6 +282,7 @@ class H(http.server.BaseHTTPRequestHandler):
                             rec["fold_error"] = f"{type(e).__name__}: {e}"[:200]
         except Exception as e:
             rec.update(status=502, error=type(e).__name__)
+            self.close_connection = True
             self.send_error(502, "context-flow: API non raggiungibile")
         else:
             rec.update(status=r.status, ttfb=round(time.time() - t0, 3))
@@ -260,9 +297,10 @@ class H(http.server.BaseHTTPRequestHandler):
                     self.send_header("Content-Length", length)
                 if chunked:
                     self.send_header("Transfer-Encoding", "chunked")
-                self.send_header("Connection", "close")
                 self.end_headers()
+                mandati = 0
                 while chunk := r.read1(65536):
+                    mandati += len(chunk)
                     self.wfile.write(b"%x\r\n%b\r\n" % (len(chunk), chunk) if chunked else chunk)
                     self.wfile.flush()
                     seen = seen + chunk if len(seen) < 4000 else seen[:4000] + (seen[4000:] + chunk)[-4000:]
@@ -270,12 +308,15 @@ class H(http.server.BaseHTTPRequestHandler):
                         PIEGA.risposta(rec, chunk)
                 if chunked:
                     self.wfile.write(b"0\r\n\r\n")
+                elif length is not None and mandati != int(length) and self.command != "HEAD":
+                    self.close_connection = True  # corpo troncato dall'API: solo la chiusura lo dice al client
                 # Il corpo è finito: va chiusa la risposta, altrimenti dopo una risposta con Content-Length
                 # http.client spedisce la richiesta successiva e solo dopo rifiuta di leggerne la risposta.
                 r.close()
                 IDLE.append((conn, time.time())) if not r.will_close else conn.close()
             except (OSError, http.client.HTTPException):  # stop del client o taglio dell'API: chiudere ferma la generazione
                 conn.close()
+                self.close_connection = True
                 rec["aborted"] = True
         rec["dur"] = round(time.time() - t0, 3)
         try:

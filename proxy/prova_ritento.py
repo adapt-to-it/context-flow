@@ -61,8 +61,22 @@ assert manda(b'{"x":"originale","piega":1,"sempre":1}') == (200, b'{"ok":true}')
 del visti[:]
 assert manda(b'{"x":"originale","piega":1,"conriserva":1}') == (200, b'{"ok":true}'), "passa la riserva"
 assert visti == [b'{"x":"modificata","piega":1,"conriserva":1}', b'{"x":"riserva","piega":1,"conriserva":1}'] and ns["PIEGA"].rifiuti[-1] == "l2", visti
+del visti[:]
+c = ns["http"].client.HTTPConnection("127.0.0.1", PORTA, timeout=10)  # due richieste, una sola connessione
+for _ in range(2):
+    c.request("POST", "/v1/messages", body=b'{"x":"originale"}')
+    r = c.getresponse()
+    assert (r.status, r.read(), r.will_close) == (200, b'{"ok":true}', False), "la connessione col client resta viva"
+c.close()
+reali, ns["ADDR"][:] = ns["socket"].create_connection, ["127.0.0.1"]
+def cade(addr, *a, **k):
+    if addr[0] != "127.0.0.1": raise ns["socket"].gaierror("dns giù")
+    return reali(addr, *a, **k)
+ns["socket"].create_connection = cade
+s2 = ns["apri"](("api.anthropic.com", PORTA)); assert s2.getpeername()[1] == PORTA, "DNS giù: ultimo indirizzo buono"
+s2.close(); ns["socket"].create_connection = reali
 server.shutdown()
 riga = [json.loads(l) for f in os.listdir(os.path.join(d, "log")) for l in open(os.path.join(d, "log", f))]
-assert [r.get("fold_rifiuto") for r in riga] == [None, "no", "no", None, "no"], riga
-assert [bool(r.get("fold_riserva")) for r in riga] == [False] * 4 + [True], riga
+assert [r.get("fold_rifiuto") for r in riga] == [None, "no", "no", None, "no", None, None], riga
+assert [bool(r.get("fold_riserva")) for r in riga] == [False] * 4 + [True, False, False], riga
 print("ritento con l'originale: ok")
