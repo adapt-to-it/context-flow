@@ -17,6 +17,7 @@ HOP = {"host", "content-length", "accept-encoding", "connection", "transfer-enco
        "proxy-connection", "proxy-authorization"}
 IDLE, LOCK = collections.deque(), threading.Lock()  # connessioni all'API pronte al riuso: (connessione, ora)
 RIUSO = 90  # secondi in cui una connessione all'API ferma resta buona (prima 20: troppe aperture nuove)
+CONNETTI = 15  # secondi per aprire una connessione all'API
 ADDR = []  # ultimo indirizzo risolto dell'API, per quando il DNS cade (Tailscale)
 NAMES = {}  # pid -> eseguibili del client e di suo padre, letti una volta sola per processo
 TLS = None
@@ -82,15 +83,17 @@ def relay(a, b):
 
 def apri(addr, timeout=None, source_address=None, **kw):
     """Come socket.create_connection, ma se il DNS non risponde usa l'ultimo indirizzo buono.
-    Il certificato si controlla comunque sul nome dell'API: un indirizzo vecchio sbagliato fallisce, non inganna."""
+    Il certificato si controlla comunque sul nome dell'API: un indirizzo vecchio sbagliato fallisce, non inganna.
+    La connessione ha 15 s per aprirsi (con la rete giù fallisce presto); poi vale il timeout di lettura."""
     try:
-        s = socket.create_connection(addr, timeout, source_address, **kw)
+        s = socket.create_connection(addr, CONNETTI, source_address, **kw)
         ADDR[:] = [s.getpeername()[0]]
-        return s
     except socket.gaierror:
         if not ADDR:
             raise
-        return socket.create_connection((ADDR[0], addr[1]), timeout, source_address, **kw)
+        s = socket.create_connection((ADDR[0], addr[1]), CONNETTI, source_address, **kw)
+    s.settimeout(timeout)
+    return s
 
 
 def nuova():
@@ -214,7 +217,7 @@ class H(http.server.BaseHTTPRequestHandler):
 
     def upgrade(self, raw):
         """WebSocket e simili: dopo le intestazioni non è più HTTP, quindi i byte passano così come sono."""
-        up = ssl.create_default_context().wrap_socket(socket.create_connection((UPSTREAM, 443), timeout=30),
+        up = ssl.create_default_context().wrap_socket(socket.create_connection((UPSTREAM, 443), timeout=CONNETTI),
                                                       server_hostname=UPSTREAM)
         up.settimeout(None)
         head = f"{self.command} {self.path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in self.headers.items())

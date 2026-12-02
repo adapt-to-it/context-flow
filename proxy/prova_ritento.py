@@ -74,7 +74,15 @@ def cade(addr, *a, **k):
     return reali(addr, *a, **k)
 ns["socket"].create_connection = cade
 s2 = ns["apri"](("api.anthropic.com", PORTA)); assert s2.getpeername()[1] == PORTA, "DNS giù: ultimo indirizzo buono"
-s2.close(); ns["socket"].create_connection = reali
+assert s2.gettimeout() is None, "dopo l'apertura vale il timeout chiesto"
+s2.close()
+def buco(addr, timeout=None, *a, **k):
+    assert timeout == ns["CONNETTI"], "con la rete giù l'apertura ha un limite breve"
+    raise TimeoutError
+ns["socket"].create_connection = buco
+try: ns["apri"](("api.anthropic.com", PORTA), 900); raise AssertionError
+except TimeoutError: pass
+ns["socket"].create_connection = reali
 server.shutdown()
 riga = [json.loads(l) for f in os.listdir(os.path.join(d, "log")) for l in open(os.path.join(d, "log", f))]
 assert [r.get("fold_rifiuto") for r in riga] == [None, "no", "no", None, "no", None, None], riga
