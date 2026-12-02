@@ -344,6 +344,10 @@ def _create(rec, sessione, cfg, body):
                 motivo = "lungo"
             else:
                 nuovi3 = []
+        if nuovi3:
+            conv["lungo_vuoto"] = None
+        elif inizio is not None and k * dopo >= cfg["soglia_lungo"]:
+            conv["lungo_vuoto"] = int(k * dopo)  # nulla da archiviare: il 404 per il fold lungo aspetta altra crescita
         L3 = sorted(set(L3) | set(nuovi3))
     if attivo3 and L3:
         dentro = lambda i: i is not None and any(s <= i < fine_t[s] for s in L3)
@@ -454,11 +458,17 @@ def _continue(rec, sessione, cfg, body):
     asciutto = not _reale(sessione, cfg)  # in asciutto l'API ha la versione intera: il contesto piegato si stima
     ctx = (conv["ctx"] or 0) - (k * sum(conv["ris"][:F]) if asciutto else 0)
     soglie = (cfg["minimo"], cfg["guadagno_turno"]) if inizio is not None else (cfg["alta"], cfg["guadagno"])
-    provoca = (cfg["provoca"] and not conv.get("rotta") and ctx >= soglie[0] and risparmio >= soglie[1]
+    # a inizio turno anche il fold lungo è un motivo: sopra soglia_lungo, se dall'ultima volta che non ha trovato
+    # turni da archiviare il contesto è cresciuto di almeno guadagno_turno
+    lungo = (inizio is not None and cfg["livello2"] and cfg["lungo"] and not conv.get("senza_l2")
+             and ctx + k * sum(conv["car"][-len(messaggi):]) >= max(cfg["soglia_lungo"], (conv.get("lungo_vuoto") or 0) + cfg["guadagno_turno"]))
+    provoca = (cfg["provoca"] and not conv.get("rotta") and ctx >= soglie[0] and (risparmio >= soglie[1] or lungo)
                and (conv["t_provoca"] is None or adesso - conv["t_provoca"] >= cfg["pausa_provoca"]))
     if provoca:
         conv["t_provoca"] = adesso
         rec["fold"] = {"conv": conv["chiave"][:8], "provoca": True, "stima": int(ctx), "guadagno": int(risparmio)}
+        if lungo:
+            rec["fold"]["lungo"] = True
         if inizio is not None:
             rec["fold"]["turno"] = True
         if asciutto:

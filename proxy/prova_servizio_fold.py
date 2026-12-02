@@ -447,4 +447,35 @@ rec, out = manda(m, corpo(nona))
 assert rec["fold"]["motivo"] == "lungo" and rec["fold"]["nuovi3"] == 2 and stato_di(rec)["L3"] == [4, 8, 12, 16, 20], rec["fold"]
 testi = [x["content"][0]["text"] for x in json.loads(out)["messages"] if x["role"] == "user" and isinstance(x["content"], list) and x["content"][0].get("type") == "text"]
 assert testi == ["nona 0", "nona 6", "nona 7", "nona 8"], testi
+# 25. a inizio turno con il thread vivo il fold lungo provoca il 404; se poi non c'è nulla da archiviare non riprova
+imposta(lungo=True, soglia_lungo=300, obiettivo_lungo=0, tieni_lungo=2, guadagno_turno=1, minimo=0, pausa_provoca=0)
+decima = []
+for j in range(3): decima += turno_f(1400 + j, "decima %d" % j, "/h%d" % j)
+decima.append({"role": "user", "content": [{"type": "text", "text": "decima 3"}]})
+rec, out = manda(m, corpo(decima))
+assert stato_di(rec)["L3"] == [], rec["fold"]  # 0 è il primo turno, 4 e 8 gli ultimi due chiusi
+rispondi(m, rec, 230, out)
+adesso[0] += 10
+# il resto del turno 3 e il turno 4, poi un turno nuovo apre col thread vivo
+delta = turno_f(1403, "decima 3", "/h3")[1:] + turno_f(1404, "decima 4", "/h4") + turno_f(1405, "decima 5", "/h5")[:1]
+rec, out = manda(m, corpo(delta, prev=ident(230)))
+assert rec["fold"].get("provoca") and rec["fold"].get("lungo") and rec["fold"].get("turno"), rec["fold"]
+assert json.loads(out)["thread"]["previous_message_id"] != ident(230)
+decima += delta
+rec, out = manda(m, corpo(decima))  # Claude Code rimanda la cronologia intera
+assert rec["fold"]["motivo"] == "provocato" and rec["fold"]["nuovi3"] == 2 and stato_di(rec)["L3"] == [4, 8], rec["fold"]
+rispondi(m, rec, 231, out)
+imposta(lungo=True, soglia_lungo=300, obiettivo_lungo=0, tieni_lungo=10, guadagno_turno=1, minimo=0, pausa_provoca=0)
+adesso[0] += 10
+delta = [{"role": "assistant", "content": [{"type": "text", "text": "fatto decima 5"}]}, {"role": "user", "content": [{"type": "text", "text": "decima 6"}]}]
+rec, out = manda(m, corpo(delta, prev=ident(231)))
+assert rec["fold"].get("provoca") and rec["fold"].get("lungo"), rec.get("fold")  # non sa ancora che non c'è nulla
+decima += delta
+rec, out = manda(m, corpo(decima))
+assert rec["fold"]["nuovi3"] == 0 and stato_di(rec)["L3"] == [4, 8], rec["fold"]
+rispondi(m, rec, 232, out)
+adesso[0] += 10
+delta = [{"role": "assistant", "content": [{"type": "text", "text": "fatto decima 6"}]}, {"role": "user", "content": [{"type": "text", "text": "decima 7"}]}]
+rec, out = manda(m, corpo(delta, prev=ident(232)))
+assert not (rec.get("fold") or {}).get("provoca") and out is None, rec.get("fold")  # ora lo sa: niente 404 a vuoto
 print("fold in servizio: ok")
