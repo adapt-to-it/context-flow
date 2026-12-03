@@ -499,4 +499,11 @@ imposta(lungo=True, soglia_lungo=300, obiettivo_lungo=0, tieni_lungo=2, guadagno
 delta = [{"role": "assistant", "content": [{"type": "text", "text": "fatto decima 7"}]}] + turno_f(1408, "decima 8", "/h8") + turno_f(1409, "decima 9", "/h9")[:1]
 rec, out = manda(m, corpo(delta, prev=ident(232)))
 assert rec["fold"].get("provoca") and rec["fold"].get("lungo"), rec.get("fold")
+# 27. dopo un riavvio, a metà turno, le misure della cronologia mancano: sopra alta il 404 parte lo stesso
+m = carica()
+imposta(alta=1, guadagno=10**9, minimo=10**9, pausa_provoca=0, lungo=False)
+delta = [{"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_r27", "name": "Read", "input": {"file_path": "/r27"}}]},
+         {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_r27", "content": "corto"}]}]
+rec, out = manda(m, corpo(delta, prev=ident(232)))
+assert rec["fold"].get("provoca") and rec["fold"].get("cieca") and not rec["fold"].get("turno"), rec.get("fold")
 print("fold in servizio: ok")

@@ -96,6 +96,7 @@ def _convs(sessione):
             convs[chiave]["A"], convs[chiave]["tA"] = s.get("A"), s.get("tA")
             convs[chiave]["L3"] = s.get("L3") or []
             convs[chiave]["ctx"], convs[chiave]["lungo_vuoto"] = s.get("ctx"), s.get("lungo_vuoto")
+            convs[chiave]["cieca"] = True  # le misure dei messaggi non stanno su disco: le rifà il prossimo create
             if s.get("id"):  # dopo un riavvio il continue che segue l'ultima risposta si ricollega
                 convs[chiave]["ultimo_id"] = s["id"]
                 _ids.setdefault(s["id"], (sessione, convs[chiave]))
@@ -230,6 +231,7 @@ def _create(rec, sessione, cfg, body):
         rec["fold"] = {"conv": chiave[:8], "rotta": True}
         return None
     conv["car"] = car
+    conv["cieca"] = False
     conv["ris"] = nucleo.risparmi(messaggi, cartella, soglia, thinking, _piu(cfg))
     ris, F, k = conv["ris"], conv["F"], conv["k"]
     azzerata = F > len(messaggi) or (F > 0 and nucleo.impronta(messaggi[F - 1]) != conv["impronta"])
@@ -467,6 +469,10 @@ def _continue(rec, sessione, cfg, body):
     asciutto = not _reale(sessione, cfg)  # in asciutto l'API ha la versione intera: il contesto piegato si stima
     ctx = (conv["ctx"] or 0) - (k * sum(conv["ris"][:F]) if asciutto else 0)
     soglie = (cfg["minimo"], cfg["guadagno_turno"]) if inizio is not None else (cfg["alta"], cfg["guadagno"])
+    if conv.get("cieca"):
+        # dopo un riavvio la cronologia prima del delta non è misurata e il risparmio sembrerebbe nullo: sopra
+        # soglia si provoca comunque il 404, il create che segue rimisura tutto (2 dic: compattata a 364k così)
+        risparmio = max(risparmio, soglie[1])
     # a inizio turno anche il fold lungo è un motivo: sopra soglia_lungo, se dall'ultima volta che non ha trovato
     # turni da archiviare il contesto è cresciuto di almeno guadagno_turno
     lungo = (inizio is not None and cfg["livello2"] and cfg["lungo"] and not conv.get("senza_l2")
@@ -476,6 +482,8 @@ def _continue(rec, sessione, cfg, body):
     if provoca:
         conv["t_provoca"] = adesso
         rec["fold"] = {"conv": conv["chiave"][:8], "provoca": True, "stima": int(ctx), "guadagno": int(risparmio)}
+        if conv.get("cieca"):
+            rec["fold"]["cieca"] = True
         if lungo:
             rec["fold"]["lungo"] = True
         if inizio is not None:
