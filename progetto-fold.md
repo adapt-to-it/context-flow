@@ -776,3 +776,17 @@ ma la soglia a caldo (250k) stava sopra il loro punto di compattazione. Ora le s
 Sonnet il fold a caldo scatta a 156k. Sopra `urgente` (300k, 187k per Sonnet) la pausa di 10 minuti tra due 404
 provocati non vale: un agente che risale in fretta viene piegato di nuovo prima della compattazione. Effetto dal vivo
 da misurare.
+
+## Bilancio del segnale meccanico, Haiku sì o no (3 dic 2026)
+
+Dal 2 dic 18:01 (125d396) al 3 dic mattina: 6539 richieste, 0 errori del fold, 0 rifiuti dell'API, una sola
+compattazione (adb13001, Opus, 364k). Causa: il riavvio del proxy alle 18:01 è caduto a metà di un turno a 249k; le
+misure dei messaggi (`car`, `ris`) non stanno su disco, quindi nei continue il risparmio risultava 0 e il 404 non
+partiva più. Corretto in 9562a9e: dopo un riavvio la conversazione è "cieca" e sopra soglia il 404 parte lo stesso.
+
+Riaperture dei file piegati, sessioni fuori da questo progetto, dal 24 nov: 59 risultati di tool e 7 input su ~4700
+piegati (1,4%), 1 turno del fold lungo su 445 archiviati, 0 turni del secondo livello su 198, più 39 ricerche con
+Bash dentro `originali/`. Riletture dello stesso file sorgente (Read senza modifiche in mezzo): 27,9% delle Read
+nelle sessioni dal 10 al 23 nov, 13,3% in quelle dal 30 nov in poi (carichi diversi: indica solo che il fold non le
+ha fatte crescere). Conclusione: il segnale meccanico non sbaglia in modo visibile; i guasti sono stati di tempi e di
+forma (ordine dei ruoli, strumenti, riavvio), non di scelta. Haiku resta spento.
