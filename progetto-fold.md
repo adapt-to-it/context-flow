@@ -802,3 +802,12 @@ superato la soglia, picchi senza fold fino a 1,25M, per circa 64 compattazioni: 
 coerente con il tasso di prima (0,44 × 127 ≈ 56). Sotto-agenti: 202 compattazioni su 206 sono dei junior Haiku di
 junior-team a 65–73k, un limite del plugin che il fold non tocca.
 3–4 dic: 8111 richieste, 0 errori del fold, 0 rifiuti; t_fold mediano 5 ms, massimo 1 s.
+
+## Python o Rust: misure del prototipo (4 dic 2026)
+
+Proxy Python in servizio da 22 h: 35 MB residenti, impronta fisica 103 MB, picco 181 MB, 51 thread, 6 min di CPU
+(0,45% medio). Log 1–4 dic: fino a 93 richieste in volo insieme (99° percentile 47), fino a 63 MB di corpi in
+transito; corpo di /v1/messages mediano 101 kB, 90° 230 kB, massimo 14,5 MB. Python su un corpo da 1,2 MB: 2,8 MB dopo
+il parse, 11,4 MB di picco con copia e serializzazione (circa 9,5 volte il corpo), 16 ms; oggi ogni corpo è letto con
+json.loads tre volte (passante, ombra, fold). Tempo del fold: 5 ms mediano, 1 s massimo, contro 0,84 s di attesa
+dell'API. L'interprete è /usr/bin/python3, cioè il Python 3.9 di Xcode.
