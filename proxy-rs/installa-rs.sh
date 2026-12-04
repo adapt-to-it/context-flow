@@ -42,6 +42,7 @@ if sano; then
     echo "installato il Rust con $M: $(pgrep -f "$D/passante-rs 47821")"
 else
     cp "$D/plist.prec" "$P"
+    [ -f "$D/passante-rs.prec" ] && cp "$D/passante-rs.prec" "$D/passante-rs.nuovo" && mv "$D/passante-rs.nuovo" "$D/passante-rs"
     rilancia
     sano && echo "NON installato: rimessa la versione di prima" || echo "GUASTO: il proxy non risponde nemmeno con la versione di prima"
     exit 1
