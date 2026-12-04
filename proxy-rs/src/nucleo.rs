@@ -6,7 +6,6 @@ use serde_json::{json, Map, Value};
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
-use std::os::unix::fs::DirBuilderExt;
 
 /// Cosa si piega oltre a risultati e thinking (il dizionario `piu` del Python).
 #[derive(Clone, Copy, Debug)]
@@ -379,7 +378,7 @@ fn scorri(messages: &[Value], cartella: &str, soglia: usize, thinking: bool, piu
 
 fn scrivi_file(cartella: &str, nome: &str, testo: &str) -> io::Result<()> {
     // makedirs(cartella, mode=0o700, exist_ok=True), poi il file come nuovo: un file già presente non si tocca
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(cartella)?;
+    crate::crea_cartella_privata(cartella)?;
     match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

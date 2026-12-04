@@ -25,6 +25,25 @@ pub trait Piega: Send + Sync {
     fn rifiutata(&self, id: u64, rec: &mut Rec, livello: u8) -> Result<(), String>;
 }
 
+/// La cartella di casa: HOME, su Windows USERPROFILE.
+pub fn casa() -> std::path::PathBuf {
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default()
+}
+
+/// os.makedirs(cartella, mode=0o700, exist_ok=True): solo il proprietario. Su Windows valgono i permessi ereditati
+/// dal profilo dell'utente.
+pub fn crea_cartella_privata(cartella: impl AsRef<std::path::Path>) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(cartella)
+}
+
 /// Secondi dall'epoca, come time.time().
 pub fn adesso() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)

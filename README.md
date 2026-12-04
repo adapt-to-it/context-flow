@@ -14,8 +14,11 @@ compattazioni nelle sessioni principali; dal 3 dicembre non ce ne sono più stat
 sul binario Rust; il prototipo Python resta come riferimento.
 
 > Progetto personale e sperimentale. Dipende da come Claude Code parla con l'API (`thread` `create`/`continue`,
-> forma del `CONNECT`): una versione nuova del client può renderlo cieco. Funziona solo su macOS, l'unico
-> sistema provato.
+> forma del `CONNECT`): una versione nuova del client può renderlo cieco.
+
+> **Provato solo su macOS.** Il binario si compila anche per Linux e Windows e la release ne pubblica i pacchetti,
+> con uno script d'installazione per ciascuno, ma su quei sistemi nessuno l'ha mai fatto girare con Claude Code:
+> consideralo non provato, e se lo provi apri una issue con com'è andata.
 
 ## Come funziona, in breve
 
@@ -33,34 +36,46 @@ sul binario Rust; il prototipo Python resta come riferimento.
 
 Dettagli in [docs/architettura.md](docs/architettura.md).
 
-## Installazione (macOS)
+## Installazione
 
-Quattro passi: la CA locale, il proxy come LaunchAgent sulla porta 47821, Claude Code collegato al proxy, il fold
-acceso. I dettagli, la prova a mano su un'altra porta e la disinstallazione sono in
+Quattro passi: la CA locale, il proxy come servizio dell'utente sulla porta 47821, Claude Code collegato al proxy,
+il fold acceso. I dettagli, la prova a mano su un'altra porta e la disinstallazione sono in
 [docs/installazione.md](docs/installazione.md).
 
-**1. Il binario.** Dalle [release](https://github.com/adapt-to-it/context-flow/releases) (binario universale,
-Apple Silicon e Intel, non firmato):
+| Sistema | Pacchetto della release | Servizio | Stato |
+|---|---|---|---|
+| macOS (Apple Silicon e Intel) | `context-flow-v<V>-macos.tar.gz` | LaunchAgent, `installa-rs.sh` | provato, in servizio |
+| Linux x86_64 / arm64 (glibc) | `context-flow-v<V>-linux-x86_64.tar.gz`, `-linux-arm64.tar.gz` | systemd utente, `installa-linux.sh` | **non provato** |
+| Windows x86_64 | `context-flow-v<V>-windows-x86_64.zip` | attività pianificata all'accesso, `installa-windows.ps1` | **non provato** |
+
+**1. Il binario.** Dalle [release](https://github.com/adapt-to-it/context-flow/releases) (binari non firmati).
+Su macOS e Linux, con `P` uguale a `macos`, `linux-x86_64` o `linux-arm64`:
 
 ```bash
-V=0.1.0   # l'ultima versione pubblicata
-curl -LO "https://github.com/adapt-to-it/context-flow/releases/download/v$V/context-flow-v$V-macos.tar.gz"
-tar -xzf "context-flow-v$V-macos.tar.gz" && cd "context-flow-v$V-macos"
+V=0.2.0 P=macos   # l'ultima versione pubblicata e il tuo sistema
+curl -LO "https://github.com/adapt-to-it/context-flow/releases/download/v$V/context-flow-v$V-$P.tar.gz"
+tar -xzf "context-flow-v$V-$P.tar.gz" && cd "context-flow-v$V-$P"
 ```
 
-Scaricato con `curl` non ha la quarantena di Gatekeeper; se lo scarichi dal browser:
-`xattr -d com.apple.quarantine passante`. In alternativa, dai sorgenti (serve Rust): nella repo gli stessi script
-stanno in `proxy/crea-certificati.sh` e `proxy-rs/installa-rs.sh`, che compila da solo con `cargo`.
+Su Windows si scarica e si estrae lo `.zip`. Su macOS, scaricato con `curl` il binario non ha la quarantena di
+Gatekeeper; dal browser: `xattr -d com.apple.quarantine passante`. In alternativa si compila dai sorgenti (serve
+Rust): nella repo gli script stanno in `proxy/crea-certificati.sh` e in `proxy-rs/`, e compilano da soli con
+`cargo` se accanto non trovano il binario.
 
-**2. CA locale e LaunchAgent.** Serve `/usr/bin/openssl`, già presente su macOS.
+**2. CA locale e servizio.** Serve `openssl` (di sistema su macOS e su quasi tutti i Linux; su Windows quello di
+Git Bash).
 
 ```bash
 sh crea-certificati.sh          # CA in ~/.claude/context-flow/ca, valida solo per api.anthropic.com
-sh installa-rs.sh fold          # copia il binario, crea o aggiorna il LaunchAgent, controlla che risponda
+sh installa-rs.sh fold          # macOS: crea o aggiorna il LaunchAgent e controlla che il proxy risponda
+sh installa-linux.sh fold       # Linux: crea o aggiorna il servizio utente di systemd e controlla
 ```
 
-**3. Collegare Claude Code.** In `~/.claude/settings.json`, sotto `env` (percorso assoluto), poi apri una
-sessione nuova:
+Su Windows: `sh crea-certificati.sh` da Git Bash, poi da PowerShell
+`powershell -ExecutionPolicy Bypass -File installa-windows.ps1 fold`.
+
+**3. Collegare Claude Code.** In `~/.claude/settings.json`, sotto `env` (percorso assoluto della tua cartella di
+casa, su Windows `C:/Users/<utente>/...`), poi apri una sessione nuova:
 
 ```json
 "HTTPS_PROXY": "http://127.0.0.1:47821",
@@ -86,19 +101,22 @@ con `Read` se gli serve.
 | spegnere il fold all'istante (il proxy resta, le richieste passano intatte) | `touch ~/.claude/context-flow/fold-spento` |
 | riaccenderlo | `rm ~/.claude/context-flow/fold-spento` |
 | provarlo su una sessione sola, senza cambiare niente | `{"sessioni": ["<id>"], "asciutto": true}` in `fold.json` |
-| aggiornare a una release nuova | scaricarla e rilanciare `sh installa-rs.sh fold` |
+| aggiornare a una release nuova | scaricarla e rilanciare lo script d'installazione del tuo sistema |
 | togliere il proxy da Claude Code | rimuovere le due voci da `settings.json` |
 
 Gli originali piegati restano in `~/.claude/context-flow/fold/<sessione>/originali/` e non vengono mai
 cancellati. Le voci di `fold.json` sono in [docs/configurazione.md](docs/configurazione.md).
 
+Differenze fuori da macOS: il log non riporta quale programma ha aperto la connessione (il campo è facoltativo) e,
+su Windows, le cartelle dello stato non hanno i permessi 700 ma quelli ereditati dal profilo dell'utente.
+
 ## Release
 
 Ogni pull request unita in `main` produce una release, se la `version` di `proxy-rs/Cargo.toml` non ne ha già una:
-tag `v<version>`, pacchetto `context-flow-v<version>-macos.tar.gz` (binario universale, `installa-rs.sh`,
-`crea-certificati.sh`, README, licenza) con il suo `sha256`, e nelle note il titolo e il testo della pull request
-più l'elenco dei commit dalla release precedente. Si può lanciare anche a mano, da Actions → release. Ogni pull
-request passa prima dalle prove (Rust, Python ed equivalenza dei due fold).
+tag `v<version>`, un pacchetto per sistema (binario, script d'installazione, `crea-certificati.sh`, README,
+licenza) ciascuno col suo `sha256`, e nelle note il titolo e il testo della pull request più l'elenco dei commit
+dalla release precedente. Si può lanciare anche a mano, da Actions → release. Ogni pull request passa prima dalle
+prove: Rust su macOS, Linux e Windows; Python ed equivalenza dei due fold su macOS e Linux.
 
 ## Cosa c'è nella repo
 
