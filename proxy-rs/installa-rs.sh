@@ -4,6 +4,8 @@
 # Se dopo il rilancio il proxy non risponde (salute e una richiesta attraverso il TLS), rimette la versione di prima.
 # Il rilancio interrompe per circa un secondo le richieste in corso di tutte le sessioni.
 # Tornare al Python:  sh proxy/installa.sh fold
+# Il binario: quello accanto allo script se c'è (pacchetto di una release), altrimenti lo compila con cargo.
+# La prima volta crea il plist; servono già la CA (crea-certificati.sh) e le due voci in ~/.claude/settings.json.
 # Uso: sh proxy-rs/installa-rs.sh [fold|ombra]
 set -u
 R="$(cd "$(dirname "$0")" && pwd)"
@@ -30,10 +32,33 @@ sano() {
     return 1
 }
 
-cargo build --release --quiet --manifest-path "$R/Cargo.toml" --bin passante || exit 1
+[ -f "$D/ca/ca.pem" ] && [ -f "$D/ca/leaf.pem" ] || { echo "manca la CA: prima sh crea-certificati.sh"; exit 1; }
+if [ -x "$R/passante" ]; then
+    B="$R/passante"
+else
+    cargo build --release --quiet --manifest-path "$R/Cargo.toml" --bin passante || exit 1
+    B="$R/target/release/passante"
+fi
+mkdir -p "$D/log" "$HOME/Library/LaunchAgents"
+if [ ! -f "$P" ]; then
+    cat > "$P" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>it.contextflow.passante</string>
+	<key>ProgramArguments</key><array></array>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><true/>
+	<key>ThrottleInterval</key><integer>2</integer>
+	<key>StandardErrorPath</key><string>$D/passante.err</string>
+</dict>
+</plist>
+EOF
+fi
 [ -f "$D/passante-rs" ] && cp "$D/passante-rs" "$D/passante-rs.prec"
 cp "$P" "$D/plist.prec"
-cp "$R/target/release/passante" "$D/passante-rs.nuovo" && mv "$D/passante-rs.nuovo" "$D/passante-rs"
+cp "$B" "$D/passante-rs.nuovo" && mv "$D/passante-rs.nuovo" "$D/passante-rs"
 $PB -c "Delete :ProgramArguments" "$P"
 $PB -c "Add :ProgramArguments array" "$P"
 for a in "$D/passante-rs" 47821 "$D/log" "$D/ca" "$M"; do $PB -c "Add :ProgramArguments: string $a" "$P"; done

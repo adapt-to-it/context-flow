@@ -45,8 +45,9 @@ il proxy non legge nemmeno il corpo.
 
 ## 4. LaunchAgent
 
-La prima volta si crea il plist; poi `proxy-rs/installa-rs.sh` lo aggiorna. Il plist va scritto con i percorsi
-assoluti:
+`sh proxy-rs/installa-rs.sh fold` fa tutto da solo: usa il binario accanto allo script se c'è (pacchetto della
+release), altrimenti lo compila; crea il plist la prima volta, poi lo aggiorna; controlla che il proxy risponda e,
+se non risponde, rimette la versione di prima. A mano, il plist va scritto con i percorsi assoluti:
 
 ```bash
 D="$HOME/.claude/context-flow"

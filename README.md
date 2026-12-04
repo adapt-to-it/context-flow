@@ -33,26 +33,72 @@ sul binario Rust; il prototipo Python resta come riferimento.
 
 Dettagli in [docs/architettura.md](docs/architettura.md).
 
-## Installazione rapida (macOS)
+## Installazione (macOS)
 
-Richiede Rust (`cargo`) e `/usr/bin/openssl`. I passi completi, con il LaunchAgent e il ritorno indietro, sono in
+Quattro passi: la CA locale, il proxy come LaunchAgent sulla porta 47821, Claude Code collegato al proxy, il fold
+acceso. I dettagli, la prova a mano su un'altra porta e la disinstallazione sono in
 [docs/installazione.md](docs/installazione.md).
 
+**1. Il binario.** Dalle [release](https://github.com/adapt-to-it/context-flow/releases) (binario universale,
+Apple Silicon e Intel, non firmato):
+
 ```bash
-sh proxy/crea-certificati.sh                 # CA locale in ~/.claude/context-flow/ca
-cargo build --release --manifest-path proxy-rs/Cargo.toml
-proxy-rs/target/release/passante 47821 ~/.claude/context-flow/log ~/.claude/context-flow/ca fold
+V=0.1.0   # l'ultima versione pubblicata
+curl -LO "https://github.com/adapt-to-it/context-flow/releases/download/v$V/context-flow-v$V-macos.tar.gz"
+tar -xzf "context-flow-v$V-macos.tar.gz" && cd "context-flow-v$V-macos"
 ```
 
-Poi in `~/.claude/settings.json`, sotto `env`:
+Scaricato con `curl` non ha la quarantena di Gatekeeper; se lo scarichi dal browser:
+`xattr -d com.apple.quarantine passante`. In alternativa, dai sorgenti (serve Rust): nella repo gli stessi script
+stanno in `proxy/crea-certificati.sh` e `proxy-rs/installa-rs.sh`, che compila da solo con `cargo`.
+
+**2. CA locale e LaunchAgent.** Serve `/usr/bin/openssl`, già presente su macOS.
+
+```bash
+sh crea-certificati.sh          # CA in ~/.claude/context-flow/ca, valida solo per api.anthropic.com
+sh installa-rs.sh fold          # copia il binario, crea o aggiorna il LaunchAgent, controlla che risponda
+```
+
+**3. Collegare Claude Code.** In `~/.claude/settings.json`, sotto `env` (percorso assoluto), poi apri una
+sessione nuova:
 
 ```json
 "HTTPS_PROXY": "http://127.0.0.1:47821",
 "NODE_EXTRA_CA_CERTS": "/Users/<utente>/.claude/context-flow/ca/ca.pem"
 ```
 
-Il fold vale solo nelle sessioni elencate in `~/.claude/context-flow/fold.json` (`{"sessioni": ["*"]}` per
-tutte). Per fermarlo all'istante: `touch ~/.claude/context-flow/fold-spento`.
+**4. Accendere il fold.** Vale solo nelle sessioni elencate; il file si rilegge da solo, senza riavvii:
+
+```bash
+echo '{"sessioni": ["*"]}' > ~/.claude/context-flow/fold.json
+```
+
+## Uso
+
+Una volta installato non c'è niente da fare: le sessioni nuove passano dal proxy e il fold lavora da solo. Quando
+un risultato è piegato, nella conversazione resta una riga con il percorso dell'originale e il modello lo rilegge
+con `Read` se gli serve.
+
+| Per | Comando |
+|---|---|
+| sapere se il proxy è vivo | `curl http://127.0.0.1:47821/context-flow/salute` |
+| guardare cosa fa (solo forma e dimensioni, mai testo) | `tail -f ~/.claude/context-flow/log/passante-$(date +%Y%m%d).jsonl` |
+| spegnere il fold all'istante (il proxy resta, le richieste passano intatte) | `touch ~/.claude/context-flow/fold-spento` |
+| riaccenderlo | `rm ~/.claude/context-flow/fold-spento` |
+| provarlo su una sessione sola, senza cambiare niente | `{"sessioni": ["<id>"], "asciutto": true}` in `fold.json` |
+| aggiornare a una release nuova | scaricarla e rilanciare `sh installa-rs.sh fold` |
+| togliere il proxy da Claude Code | rimuovere le due voci da `settings.json` |
+
+Gli originali piegati restano in `~/.claude/context-flow/fold/<sessione>/originali/` e non vengono mai
+cancellati. Le voci di `fold.json` sono in [docs/configurazione.md](docs/configurazione.md).
+
+## Release
+
+Ogni pull request unita in `main` produce una release, se la `version` di `proxy-rs/Cargo.toml` non ne ha già una:
+tag `v<version>`, pacchetto `context-flow-v<version>-macos.tar.gz` (binario universale, `installa-rs.sh`,
+`crea-certificati.sh`, README, licenza) con il suo `sha256`, e nelle note il titolo e il testo della pull request
+più l'elenco dei commit dalla release precedente. Si può lanciare anche a mano, da Actions → release. Ogni pull
+request passa prima dalle prove (Rust, Python ed equivalenza dei due fold).
 
 ## Cosa c'è nella repo
 

@@ -1,0 +1,50 @@
+# Prove su ogni pull request verso main: Rust, Python e l'equivalenza tra i due fold.
+# Avvisa (senza bloccare) se la versione di proxy-rs/Cargo.toml ha già una release: al merge non ne nascerebbe una nuova.
+name: prove
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prove:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Versione
+        run: |
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' proxy-rs/Cargo.toml | head -1)
+          if git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then
+            echo "::warning file=proxy-rs/Cargo.toml::la release v$V esiste già: alza version in proxy-rs/Cargo.toml se questo merge deve produrre una release"
+          else
+            echo "al merge nascerà la release v$V"
+          fi
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            proxy-rs/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('proxy-rs/Cargo.lock') }}
+
+      - name: Prove Rust
+        run: cargo test --manifest-path proxy-rs/Cargo.toml
+
+      - name: Prove Python
+        run: |
+          python3 proxy/prova_nucleo.py
+          python3 proxy/prova_servizio_fold.py
+          python3 proxy/prova_ritento.py
+
+      - name: Servizio ed equivalenza (fold Rust contro Python)
+        run: |
+          sh proxy-rs/prove/servizio.sh
+          sh proxy-rs/prove/equivalenza.sh
