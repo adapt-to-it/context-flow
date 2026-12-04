@@ -161,7 +161,15 @@ fn data_locale() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as libc::time_t);
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    unsafe { libc::localtime_r(&ora, &mut tm) };
+    // SAFETY: puntatori a variabili locali valide per tutta la chiamata
+    #[cfg(unix)]
+    unsafe {
+        libc::localtime_r(&ora, &mut tm)
+    };
+    #[cfg(windows)]
+    unsafe {
+        libc::localtime_s(&mut tm, &ora)
+    };
     format!("{:04}{:02}{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
 }
 
@@ -585,6 +593,7 @@ async fn chiudi(mut rec: Rec, fine: Fine, testo: String) {
 }
 
 /// Dopo un corpo grande: le pagine libere tornano al sistema (libmalloc le terrebbe per il riuso).
+#[cfg(target_os = "macos")]
 fn rilascia_memoria() {
     extern "C" {
         fn malloc_zone_pressure_relief(zona: *mut libc::c_void, obiettivo: libc::size_t) -> libc::size_t;
@@ -594,6 +603,19 @@ fn rilascia_memoria() {
         malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
     }
 }
+
+/// Su Linux con glibc: malloc_trim restituisce le pagine libere in cima e nelle arene.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn rilascia_memoria() {
+    // SAFETY: nessun puntatore; libera solo memoria già libera
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// Altrove ci pensa l'allocatore del sistema.
+#[cfg(not(any(target_os = "macos", all(target_os = "linux", target_env = "gnu"))))]
+fn rilascia_memoria() {}
 
 async fn registra(rec: Rec, log: PathBuf) {
     in_blocco(rec, move |rec| scrivi_log(&log, rec)).await;
@@ -821,7 +843,14 @@ async fn apri_tunnel(host: &str, porta: u16) -> Result<TcpStream, &'static str> 
     Err(ultimo)
 }
 
-/// Porta del processo che ha aperto la connessione locale (netstat, come peer_pid di Python).
+/// Altrove il log non porta il processo che ha aperto la connessione (campo facoltativo, come in Python).
+#[cfg(not(target_os = "macos"))]
+async fn peer_pid(_porta_cliente: u16, _porta_proxy: u16) -> Option<u32> {
+    None
+}
+
+/// Porta del processo che ha aperto la connessione locale (netstat di macOS, come peer_pid di Python).
+#[cfg(target_os = "macos")]
 async fn peer_pid(porta_cliente: u16, porta_proxy: u16) -> Option<u32> {
     let uscita = tokio::time::timeout(
         Duration::from_secs(2),

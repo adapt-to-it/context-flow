@@ -1,5 +1,6 @@
-# Prove su ogni pull request verso main: Rust, Python e l'equivalenza tra i due fold.
-# Avvisa (senza bloccare) se la versione di proxy-rs/Cargo.toml ha già una release: al merge non ne nascerebbe una nuova.
+# Prove su ogni pull request verso main: Rust su macOS, Linux e Windows; Python ed equivalenza dei due fold su macOS
+# e Linux; sintassi degli script d'installazione. Avvisa (senza bloccare) se la versione di proxy-rs/Cargo.toml ha
+# già una release: al merge non ne nascerebbe una nuova.
 name: prove
 
 on:
@@ -12,13 +13,19 @@ permissions:
 
 jobs:
   prove:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
       - name: Versione
+        if: runner.os == 'macOS'
+        shell: bash
         run: |
           V=$(sed -n 's/^version = "\(.*\)"/\1/p' proxy-rs/Cargo.toml | head -1)
           if git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then
@@ -36,15 +43,26 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('proxy-rs/Cargo.lock') }}
 
       - name: Prove Rust
-        run: cargo test --manifest-path proxy-rs/Cargo.toml
+        run: cargo test --locked --manifest-path proxy-rs/Cargo.toml
 
-      - name: Prove Python
+      - name: Prove Python, servizio ed equivalenza (fold Rust contro Python)
+        if: runner.os != 'Windows'
         run: |
           python3 proxy/prova_nucleo.py
           python3 proxy/prova_servizio_fold.py
           python3 proxy/prova_ritento.py
-
-      - name: Servizio ed equivalenza (fold Rust contro Python)
-        run: |
           sh proxy-rs/prove/servizio.sh
           sh proxy-rs/prove/equivalenza.sh
+
+      - name: Sintassi degli script
+        if: runner.os != 'Windows'
+        run: |
+          for f in proxy/crea-certificati.sh proxy-rs/installa-rs.sh proxy-rs/installa-linux.sh; do sh -n "$f"; done
+
+      - name: Sintassi dello script PowerShell
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $errori = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("proxy-rs/installa-windows.ps1", [ref]$null, [ref]$errori) | Out-Null
+          if ($errori) { $errori; exit 1 }

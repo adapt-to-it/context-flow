@@ -4,7 +4,6 @@ use context_flow_proxy::{pyjson, tipi};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 /// Cartella unica per ogni prova (processo e nome), ripulita: all'inizio il percorso non esiste.
@@ -17,8 +16,17 @@ fn cartella(nome: &str, sotto: &[&str]) -> String {
     p.to_string_lossy().into_owned()
 }
 
+#[cfg(unix)]
 fn modo(d: &str) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
     fs::metadata(d).unwrap().permissions().mode() & 0o777
+}
+
+/// Fuori da Unix non ci sono i bit di permesso: basta che la cartella esista.
+#[cfg(not(unix))]
+fn modo(d: &str) -> u32 {
+    assert!(Path::new(d).is_dir());
+    0o700
 }
 
 fn nomi(d: &str) -> Vec<String> {

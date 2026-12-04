@@ -6,7 +6,6 @@ use indexmap::IndexMap;
 use serde_json::{Map, Number, Value};
 use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -514,10 +513,7 @@ fn conv_a_json(c: &Conv) -> Value {
 
 /// _salva: cartella 700, scrittura atomica (stato.json.tmp poi rename), json.dump del Python con le sue chiavi.
 pub fn salva(cartella: &str, convs: &IndexMap<String, Conv>) -> io::Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(cartella)?;
+    crate::crea_cartella_privata(cartella)?;
     let mut dati = Map::new();
     for (chiave, c) in convs {
         dati.insert(chiave.clone(), conv_a_json(c));

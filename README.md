@@ -1,130 +1,236 @@
-# context-flow
+<!--
+context-flow: Claude Code context compression proxy. Stop Claude Code auto-compact, keep the context window small,
+keep prompt caching hot, recover every folded tool result from disk. Rust, local, open source (MIT).
+-->
 
-Un proxy locale per Claude Code che **piega** la conversazione invece di riassumerla: i risultati dei tool, i
-thinking e i turni vecchi lasciano il posto a una riga breve con il percorso dell'originale, che resta su disco e
-che il modello può rileggere con `Read`. Il contesto resta sotto la soglia di compattazione e la cache dell'API
-continua a funzionare, perché il fold è ripetibile byte per byte.
+# context-flow — stop Claude Code auto-compaction with a local context-folding proxy
 
-Claude Code non sa nulla: la sua cronologia locale resta intatta, nell'app non compare niente, nessun hook. Il
-proxy vede solo le richieste di Claude Code verso `api.anthropic.com`; tutto il resto lo attraversa in un tunnel
-cieco.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/adapt-to-it/context-flow)](https://github.com/adapt-to-it/context-flow/releases)
+![Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)
+![Tested on macOS](https://img.shields.io/badge/tested%20on-macOS-lightgrey.svg)
 
-Stato (dicembre 2026): in servizio su un Mac da fine novembre. Tra il 1° e il 4 dicembre ha evitato circa 58
-compattazioni nelle sessioni principali; dal 3 dicembre non ce ne sono più state. Dal 4 dicembre il servizio gira
-sul binario Rust; il prototipo Python resta come riferimento.
+**context-flow** is a small local proxy for [Claude Code](https://claude.com/claude-code) that keeps long sessions
+alive: instead of letting the conversation hit the context limit and get **auto-compacted** into a lossy summary,
+it **folds** old tool results, thinking blocks and finished turns into one-line pointers to files on disk. The
+context window stays small and clean, **prompt caching keeps working** (reads and writes), and anything folded can
+be read back in milliseconds with `Read`.
 
-> Progetto personale e sperimentale. Dipende da come Claude Code parla con l'API (`thread` `create`/`continue`,
-> forma del `CONNECT`): una versione nuova del client può renderlo cieco. Funziona solo su macOS, l'unico
-> sistema provato.
+No summaries, no lost details, no plugin or hook inside Claude Code: point `HTTPS_PROXY` at it and your sessions
+simply stop compacting.
 
-## Come funziona, in breve
+## Results, measured
 
-1. Claude Code usa il proxy come `HTTPS_PROXY` e si fida di una CA locale (`NODE_EXTRA_CA_CERTS`) che può
-   firmare solo per `api.anthropic.com`.
-2. Il proxy apre il TLS solo per Claude Code. Sulle richieste che portano la cronologia intera (`create`)
-   applica il fold fino a una **frontiera**; dopo, i `continue` proseguono dalla versione piegata.
-3. La frontiera avanza solo quando conviene: a freddo (dopo un'ora di pausa la cache è già persa), a inizio
-   turno, oppure a caldo sopra una soglia alta. Se un turno lungo non manda `create`, il proxy guasta l'id di un
-   `continue` e l'API risponde 404: Claude Code rimanda allora la cronologia intera.
-4. Tre livelli: (1) risultati e input dei tool grandi, thinking, promemoria ripetuti; (2) turni chiusi ridotti
-   a domanda e risposta finale; (3) turni vecchi archiviati in un file, una riga ciascuno.
-5. Se l'API rifiuta una richiesta piegata (400) il proxy rimanda l'originale e quella conversazione da lì in poi
-   passa intatta.
+Numbers from the proxy's own logs and the Claude Code transcripts on the machine where it runs every day (macOS,
+Opus and Sonnet sessions, November 23 – December 4, 2026). Before = the week without folding (18,706 requests);
+after = folding on every session (24,190 requests, 3.18 billion input tokens).
 
-Dettagli in [docs/architettura.md](docs/architettura.md).
+| | Without context-flow | With context-flow |
+|---|---|---|
+| Auto-compactions in main sessions | 0.44 per session-day (156 in 352) | **0** since Dec 3 (39 session-days) |
+| Compactions avoided, Dec 1–4 | — | **~58** |
+| Requests above 300k tokens of context | 13.0% | **2.0%** |
+| Requests above 250k tokens | 26.9% | **8.4%** |
+| Context per request, median / p90 (Opus) | 195k / 313k tokens | **174k / 244k** tokens |
+| Input tokens read from the prompt cache | 97.2% | **96.2%** |
+| Time added by the fold, median / p99 | — | **5 ms / 98 ms** |
+| Memory of the proxy (Rust) | — | **~18 MB** in service |
 
-## Installazione (macOS)
+- **Fewer tokens in every request.** A folded request carries a median of 426k fewer characters, about **157k
+  fewer tokens** (up to ~730k on the largest conversations), estimated at 0.37 tokens per character.
+- **The cache survives.** Folding is deterministic byte for byte, so the folded prefix is cached and read back like
+  any other: 96% of all input tokens still come from cache reads. The price is a cache write when a conversation
+  folds for the first time (writes went from 2.7% to 3.7% of input tokens), paid once per conversation.
+- **No waiting for compaction.** An auto-compaction takes a median of 40 seconds (one took 101 s, sending 318k
+  uncached tokens). The fold takes 5 ms.
+- **Folded data is rarely needed, and always there.** Of ~4,700 folded tool results, 1.4% were read back. Every
+  original is kept on disk, never deleted.
 
-Quattro passi: la CA locale, il proxy come LaunchAgent sulla porta 47821, Claude Code collegato al proxy, il fold
-acceso. I dettagli, la prova a mano su un'altra porta e la disinstallazione sono in
+## Why context-flow
+
+- **Sessions don't compact anymore.** Auto-compact replaces your conversation with a summary written by the model:
+  file contents, error messages, decisions and exact outputs get lost, and the work slows down while it happens.
+  context-flow keeps the context below the threshold, so compaction never triggers.
+- **A cleaner context.** The window holds the current work, not 300k tokens of old logs, build output and file
+  dumps. Less stale noise for the model to trip over in long sessions.
+- **Nothing is thrown away.** Each folded item leaves the first 200 characters and a line like
+  `[context-flow: risultato piegato, 18431 caratteri in tutto. L'originale intero è nel file …/originali/toolu_….txt]`
+  ("folded result, 18,431 characters in total; the full original is in the file …"). The model reads it back with
+  `Read` when it needs it, at local-disk speed.
+- **Prompt caching, read and write.** Folds only move forward at moments that don't break the cache (cold after an
+  hour of pause, at the start of a turn, or above a high threshold), so cached prefixes keep being reused.
+- **Fast and light.** Written in Rust (tokio, hyper, rustls): 5 ms median per fold, about 18 MB of memory, no
+  runtime to install.
+- **Invisible to Claude Code.** Its local history stays intact; nothing changes in the app or the CLI. Everything
+  that is not a Claude Code request to `api.anthropic.com` goes through a blind tunnel.
+- **Safe by design.** The local CA can only sign for `api.anthropic.com` and its key is destroyed right after use.
+  The log holds only shapes, sizes and timings: never conversation text, never authorization headers. If the API
+  ever rejects a folded request, the proxy resends the original and leaves that conversation untouched.
+
+> Personal, experimental project. It depends on how Claude Code talks to the API (`thread` `create`/`continue`,
+> shape of the `CONNECT`): a new client version can make it blind.
+
+> **Tested on macOS only.** The binary also builds for Linux and Windows and each release publishes packages for
+> them, each with its own install script, but nobody has ever run it with Claude Code on those systems: consider
+> it untested, and if you try it, please open an issue telling how it went.
+
+## How it works
+
+1. Claude Code uses the proxy as `HTTPS_PROXY` and trusts a local CA (`NODE_EXTRA_CA_CERTS`) that can only sign
+   for `api.anthropic.com`.
+2. The proxy terminates TLS only for Claude Code. On requests that carry the whole history (`create`) it applies
+   the fold up to a **frontier**; afterwards, the `continue` requests build on the folded version.
+3. The frontier only moves when it pays off: cold (after an hour of pause the cache is already gone), at the start
+   of a turn, or warm above a high threshold. If a long turn sends no `create`, the proxy spoils the id of a
+   `continue` and the API answers 404: Claude Code then sends the whole history again, and it gets folded.
+4. Three levels: (1) large tool results and inputs, thinking, repeated reminders; (2) closed turns reduced to
+   question and final answer; (3) old turns archived in a file, one line each.
+5. Thresholds scale with each model's context window, so sub-agents on smaller windows are folded too.
+
+Details in [docs/architettura.md](docs/architettura.md) (in Italian, like the rest of `docs/` and the code
+comments).
+
+## Installation
+
+Four steps: the local CA, the proxy as a per-user service on port 47821, Claude Code pointed at the proxy, the
+fold switched on. Details, a manual trial on another port and uninstalling are in
 [docs/installazione.md](docs/installazione.md).
 
-**1. Il binario.** Dalle [release](https://github.com/adapt-to-it/context-flow/releases) (binario universale,
-Apple Silicon e Intel, non firmato):
+| System | Release package | Service | Status |
+|---|---|---|---|
+| macOS (Apple Silicon and Intel) | `context-flow-v<V>-macos.tar.gz` | LaunchAgent, `installa-rs.sh` | tested, in service |
+| Linux x86_64 / arm64 (glibc) | `context-flow-v<V>-linux-x86_64.tar.gz`, `-linux-arm64.tar.gz` | systemd user service, `installa-linux.sh` | **untested** |
+| Windows x86_64 | `context-flow-v<V>-windows-x86_64.zip` | scheduled task at logon, `installa-windows.ps1` | **untested** |
+
+**1. The binary.** From the [releases](https://github.com/adapt-to-it/context-flow/releases) (unsigned binaries).
+On macOS and Linux, with `P` set to `macos`, `linux-x86_64` or `linux-arm64`:
 
 ```bash
-V=0.1.0   # l'ultima versione pubblicata
-curl -LO "https://github.com/adapt-to-it/context-flow/releases/download/v$V/context-flow-v$V-macos.tar.gz"
-tar -xzf "context-flow-v$V-macos.tar.gz" && cd "context-flow-v$V-macos"
+V=0.2.0 P=macos   # the latest published version and your system
+curl -LO "https://github.com/adapt-to-it/context-flow/releases/download/v$V/context-flow-v$V-$P.tar.gz"
+tar -xzf "context-flow-v$V-$P.tar.gz" && cd "context-flow-v$V-$P"
 ```
 
-Scaricato con `curl` non ha la quarantena di Gatekeeper; se lo scarichi dal browser:
-`xattr -d com.apple.quarantine passante`. In alternativa, dai sorgenti (serve Rust): nella repo gli stessi script
-stanno in `proxy/crea-certificati.sh` e `proxy-rs/installa-rs.sh`, che compila da solo con `cargo`.
+On Windows, download and extract the `.zip`. On macOS a binary downloaded with `curl` has no Gatekeeper
+quarantine; if you downloaded it with a browser: `xattr -d com.apple.quarantine passante`. Alternatively, build
+from source (requires Rust): in the repository the scripts live in `proxy/crea-certificati.sh` and in `proxy-rs/`,
+and they build the binary with `cargo` when they don't find one next to them.
 
-**2. CA locale e LaunchAgent.** Serve `/usr/bin/openssl`, già presente su macOS.
+**2. Local CA and service.** Requires `openssl` (bundled with macOS and almost every Linux; on Windows, the one
+that comes with Git Bash).
 
 ```bash
-sh crea-certificati.sh          # CA in ~/.claude/context-flow/ca, valida solo per api.anthropic.com
-sh installa-rs.sh fold          # copia il binario, crea o aggiorna il LaunchAgent, controlla che risponda
+sh crea-certificati.sh          # CA in ~/.claude/context-flow/ca, valid only for api.anthropic.com
+sh installa-rs.sh fold          # macOS: creates or updates the LaunchAgent and checks the proxy answers
+sh installa-linux.sh fold       # Linux: creates or updates the systemd user service and checks it
 ```
 
-**3. Collegare Claude Code.** In `~/.claude/settings.json`, sotto `env` (percorso assoluto), poi apri una
-sessione nuova:
+On Windows: `sh crea-certificati.sh` from Git Bash, then from PowerShell
+`powershell -ExecutionPolicy Bypass -File installa-windows.ps1 fold`.
+
+**3. Point Claude Code at the proxy.** In `~/.claude/settings.json`, under `env` (absolute path of your home
+folder, on Windows `C:/Users/<user>/...`), then open a new session:
 
 ```json
 "HTTPS_PROXY": "http://127.0.0.1:47821",
-"NODE_EXTRA_CA_CERTS": "/Users/<utente>/.claude/context-flow/ca/ca.pem"
+"NODE_EXTRA_CA_CERTS": "/Users/<user>/.claude/context-flow/ca/ca.pem"
 ```
 
-**4. Accendere il fold.** Vale solo nelle sessioni elencate; il file si rilegge da solo, senza riavvii:
+**4. Switch the fold on.** It applies only to the listed sessions; the file is reloaded automatically, no restart
+needed:
 
 ```bash
 echo '{"sessioni": ["*"]}' > ~/.claude/context-flow/fold.json
 ```
 
-## Uso
+## Usage
 
-Una volta installato non c'è niente da fare: le sessioni nuove passano dal proxy e il fold lavora da solo. Quando
-un risultato è piegato, nella conversazione resta una riga con il percorso dell'originale e il modello lo rilegge
-con `Read` se gli serve.
+Once installed there is nothing to do: new sessions go through the proxy and the fold works on its own.
 
-| Per | Comando |
+| To | Command |
 |---|---|
-| sapere se il proxy è vivo | `curl http://127.0.0.1:47821/context-flow/salute` |
-| guardare cosa fa (solo forma e dimensioni, mai testo) | `tail -f ~/.claude/context-flow/log/passante-$(date +%Y%m%d).jsonl` |
-| spegnere il fold all'istante (il proxy resta, le richieste passano intatte) | `touch ~/.claude/context-flow/fold-spento` |
-| riaccenderlo | `rm ~/.claude/context-flow/fold-spento` |
-| provarlo su una sessione sola, senza cambiare niente | `{"sessioni": ["<id>"], "asciutto": true}` in `fold.json` |
-| aggiornare a una release nuova | scaricarla e rilanciare `sh installa-rs.sh fold` |
-| togliere il proxy da Claude Code | rimuovere le due voci da `settings.json` |
+| check the proxy is alive | `curl http://127.0.0.1:47821/context-flow/salute` |
+| watch what it does (shape and sizes only, never text) | `tail -f ~/.claude/context-flow/log/passante-$(date +%Y%m%d).jsonl` |
+| stop the fold instantly (the proxy stays, requests pass untouched) | `touch ~/.claude/context-flow/fold-spento` |
+| switch it back on | `rm ~/.claude/context-flow/fold-spento` |
+| try it on one session only, without changing anything | `{"sessioni": ["<id>"], "asciutto": true}` in `fold.json` |
+| update to a new release | download it and run your system's install script again |
+| remove the proxy from Claude Code | delete the two entries from `settings.json` |
 
-Gli originali piegati restano in `~/.claude/context-flow/fold/<sessione>/originali/` e non vengono mai
-cancellati. Le voci di `fold.json` sono in [docs/configurazione.md](docs/configurazione.md).
+Folded originals stay in `~/.claude/context-flow/fold/<session>/originali/` and are never deleted. The `fold.json`
+settings are described in [docs/configurazione.md](docs/configurazione.md).
 
-## Release
+Differences outside macOS: the log does not record which program opened the connection (the field is optional)
+and, on Windows, the state folders don't get 700 permissions but inherit those of the user profile.
 
-Ogni pull request unita in `main` produce una release, se la `version` di `proxy-rs/Cargo.toml` non ne ha già una:
-tag `v<version>`, pacchetto `context-flow-v<version>-macos.tar.gz` (binario universale, `installa-rs.sh`,
-`crea-certificati.sh`, README, licenza) con il suo `sha256`, e nelle note il titolo e il testo della pull request
-più l'elenco dei commit dalla release precedente. Si può lanciare anche a mano, da Actions → release. Ogni pull
-request passa prima dalle prove (Rust, Python ed equivalenza dei due fold).
+## FAQ
 
-## Cosa c'è nella repo
+**How do I stop Claude Code from auto-compacting?**
+You can turn auto-compact off, but then a long session simply hits the context limit. context-flow keeps the
+context below the threshold by folding what is no longer needed, so the session keeps going and compaction never
+fires: zero compactions in main sessions since December 3, 2026, on the machine it runs on.
 
-| Cartella | Contenuto |
+**Does it break prompt caching?**
+No. The fold is deterministic and only advances at cache-friendly moments: 96.2% of input tokens are still read
+from cache. A conversation pays one extra cache write the first time it is folded.
+
+**Does the model lose information?**
+Nothing is deleted. Each folded item is replaced by a pointer to the original file, which the model reads back
+with `Read` when needed (1.4% of folded results were read back in practice). Compaction, by contrast, replaces the
+whole conversation with a summary.
+
+**Does a cleaner context reduce hallucinations?**
+That is the intent: long sessions full of stale tool output give the model more irrelevant material to get
+confused by, and context-flow keeps that material out of the window. We have not measured hallucination rates;
+the measured effects are the ones in the table above.
+
+**Does it slow Claude Code down?**
+The fold adds 5 ms at the median (98 ms at p99) on top of an API wait of about one second, and it removes the
+40-second pauses of auto-compaction.
+
+**Is it safe to put a TLS proxy in front of Claude Code?**
+The proxy runs on `127.0.0.1` only. The local CA is restricted by name constraints to `api.anthropic.com` and its
+private key is destroyed after signing the proxy's certificate, so it cannot be used to impersonate any other
+site. Credentials pass through untouched and are never logged.
+
+**Which platforms are supported?**
+macOS is tested and in daily use. Linux and Windows builds are published but untested.
+
+## Releases
+
+Every pull request merged into `main` produces a release, if the `version` in `proxy-rs/Cargo.toml` doesn't have
+one yet: tag `v<version>`, one package per system (binary, install script, `crea-certificati.sh`, README,
+license), each with its `sha256`, and release notes with the pull request title and description plus the list of
+commits since the previous release. It can also be started by hand, from Actions → release. Every pull request
+first goes through the tests: Rust on macOS, Linux and Windows; Python and equivalence of the two folds on macOS
+and Linux.
+
+## What's in the repository
+
+| Folder | Contents |
 |---|---|
-| `proxy-rs/` | Il proxy in servizio, in Rust (tokio, hyper, rustls, serde_json) |
-| `proxy/` | Il prototipo Python: riferimento del comportamento e delle prove di equivalenza |
-| `studio/` | Strumenti di misura e simulazione sul log del proxy e sui transcript |
-| `docs/` | Architettura, installazione, configurazione, file su disco, sviluppo |
-| `progetto-fold.md` | Diario del progetto: decisioni, esperimenti e misure, in ordine di tempo |
-| `startfromhere.md` | Il punto di partenza: cosa si voleva e le soluzioni considerate |
+| `proxy-rs/` | The proxy in service, in Rust (tokio, hyper, rustls, serde_json) |
+| `proxy/` | The Python prototype: reference for behavior and for the equivalence tests |
+| `studio/` | Measurement and simulation tools on the proxy log and the transcripts |
+| `docs/` | Architecture, installation, configuration, files on disk, development (in Italian) |
+| `progetto-fold.md` | Project journal: decisions, experiments and measurements, in chronological order (in Italian) |
+| `startfromhere.md` | The starting point: what was wanted and the solutions considered (in Italian) |
 
-## Documentazione
+## Documentation (in Italian)
 
-- [Architettura](docs/architettura.md): proxy, fold, frontiera, cache, 404 provocato, ritento.
-- [Installazione](docs/installazione.md): certificati, LaunchAgent, passaggio Python ↔ Rust, disinstallazione.
-- [Configurazione](docs/configurazione.md): `fold.json` voce per voce.
-- [File su disco e log](docs/file-su-disco.md): `stato.json`, `originali/`, il log JSONL.
-- [Sviluppo e prove](docs/sviluppo.md): prove, equivalenza col Python, misure di memoria.
+- [Architecture](docs/architettura.md): proxy, fold, frontier, cache, provoked 404, retry.
+- [Installation](docs/installazione.md): certificates, LaunchAgent, switching Python ↔ Rust, uninstalling.
+- [Configuration](docs/configurazione.md): `fold.json` entry by entry.
+- [Files on disk and log](docs/file-su-disco.md): `stato.json`, `originali/`, the JSONL log.
+- [Development and tests](docs/sviluppo.md): tests, equivalence with the Python, memory measurements.
 
 ## Privacy
 
-Il log contiene solo forma, dimensioni, tempi ed etichette: mai testo delle conversazioni, mai intestazioni di
-autorizzazione. Gli originali piegati restano nella cartella dell'utente (`~/.claude/context-flow/fold/`, una cartella
-per sessione con permessi 700) e non si cancellano mai. Il codice del fold vede solo il corpo delle richieste, mai le credenziali.
+The log contains only shape, sizes, timings and labels: never conversation text, never authorization headers.
+Folded originals stay in the user's folder (`~/.claude/context-flow/fold/`, one folder per session with 700
+permissions) and are never deleted. The fold code only sees request bodies, never credentials.
 
-## Licenza
+## License
 
-MIT: vedi [LICENSE](LICENSE).
+MIT: see [LICENSE](LICENSE). context-flow is an independent project, not affiliated with or endorsed by
+Anthropic. Claude and Claude Code are trademarks of Anthropic.

@@ -1,5 +1,5 @@
-# Release a ogni pull request unita in main (o a mano, da Actions): tag v<version di proxy-rs/Cargo.toml>,
-# binario universale macOS (arm64 + x86_64) in un pacchetto con gli script d'installazione, changelog nelle note.
+# Release a ogni pull request unita in main (o a mano, da Actions): tag v<version di proxy-rs/Cargo.toml>, un pacchetto
+# per sistema con il binario e gli script d'installazione, changelog nelle note. Provato davvero solo macOS.
 # Se la release di quella versione esiste già non fa niente: per una release nuova si alza version nel Cargo.toml.
 name: release
 
@@ -17,17 +17,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  versione:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
+    outputs:
+      versione: ${{ steps.v.outputs.versione }}
+      nuova: ${{ steps.v.outputs.nuova }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
-
-      - name: Versione
-        id: v
+      - id: v
         run: |
           V=$(sed -n 's/^version = "\(.*\)"/\1/p' proxy-rs/Cargo.toml | head -1)
           echo "versione=$V" >> "$GITHUB_OUTPUT"
@@ -38,12 +39,30 @@ jobs:
             echo "nuova=si" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Prove Rust
-        if: steps.v.outputs.nuova == 'si'
-        run: cargo test --manifest-path proxy-rs/Cargo.toml
+  binari:
+    needs: versione
+    if: needs.versione.outputs.nuova == 'si'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { nome: macos, os: macos-latest }
+          - { nome: linux-x86_64, os: ubuntu-latest }
+          - { nome: linux-arm64, os: ubuntu-24.04-arm }
+          - { nome: windows-x86_64, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    env:
+      N: context-flow-v${{ needs.versione.outputs.versione }}-${{ matrix.nome }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
 
-      - name: Binario universale
-        if: steps.v.outputs.nuova == 'si'
+      - name: Prove Rust
+        run: cargo test --locked --manifest-path proxy-rs/Cargo.toml
+
+      - name: Binario universale (macOS)
+        if: runner.os == 'macOS'
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           for t in aarch64-apple-darwin x86_64-apple-darwin; do
@@ -54,22 +73,60 @@ jobs:
             proxy-rs/target/x86_64-apple-darwin/release/passante
           lipo -info passante
 
-      - name: Pacchetto
-        if: steps.v.outputs.nuova == 'si'
-        env:
-          V: ${{ steps.v.outputs.versione }}
+      - name: Binario (Linux)
+        if: runner.os == 'Linux'
         run: |
-          N="context-flow-v$V-macos"
+          cargo build --release --locked --manifest-path proxy-rs/Cargo.toml --bin passante
+          cp proxy-rs/target/release/passante passante
+
+      - name: Pacchetto (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: |
           mkdir -p "dist/$N"
-          cp passante proxy-rs/installa-rs.sh proxy/crea-certificati.sh README.md LICENSE "dist/$N/"
+          cp passante proxy/crea-certificati.sh README.md LICENSE "dist/$N/"
+          if [ "$RUNNER_OS" = macOS ]; then cp proxy-rs/installa-rs.sh "dist/$N/"; else cp proxy-rs/installa-linux.sh "dist/$N/"; fi
           chmod +x "dist/$N/passante"
           tar -C dist -czf "dist/$N.tar.gz" "$N"
           (cd dist && shasum -a 256 "$N.tar.gz" > "$N.tar.gz.sha256")
 
+      - name: Pacchetto (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release --locked --manifest-path proxy-rs/Cargo.toml --bin passante
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $dir = "dist/$env:N"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item proxy-rs/target/release/passante.exe, proxy-rs/installa-windows.ps1, proxy/crea-certificati.sh, README.md, LICENSE $dir
+          Compress-Archive -Path $dir -DestinationPath "dist/$env:N.zip"
+          $h = (Get-FileHash -Algorithm SHA256 "dist/$env:N.zip").Hash.ToLower()
+          Set-Content -NoNewline -Path "dist/$env:N.zip.sha256" -Value "$h  $env:N.zip`n"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.sha256
+
+  release:
+    needs: [versione, binari]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
       - name: Changelog
-        if: steps.v.outputs.nuova == 'si'
         env:
-          V: ${{ steps.v.outputs.versione }}
+          V: ${{ needs.versione.outputs.versione }}
           PR_NUMERO: ${{ github.event.pull_request.number }}
           PR_TITOLO: ${{ github.event.pull_request.title }}
           PR_TESTO: ${{ github.event.pull_request.body }}
@@ -81,22 +138,25 @@ jobs:
               [ -n "$PR_TESTO" ] && printf '%s\n\n' "$PR_TESTO"
             fi
             if [ -n "$PREC" ]; then
-              printf '## Modifiche da %s\n\n' "$PREC"
+              printf '## Changes since %s\n\n' "$PREC"
               git log "$PREC..HEAD" --no-merges --pretty='- %s (%h)'
             else
-              printf '## Modifiche\n\n'
+              printf '## Changes\n\n'
               git log --no-merges --pretty='- %s (%h)'
             fi
-            printf '\n## Installazione\n\n'
-            printf 'Scarica `context-flow-v%s-macos.tar.gz`, poi segui la sezione «Installazione» del README.\n' "$V"
+            printf '\n## Packages\n\n'
+            printf -- '- `context-flow-v%s-macos.tar.gz`: macOS, Apple Silicon and Intel (**tested**)\n' "$V"
+            printf -- '- `context-flow-v%s-linux-x86_64.tar.gz`, `-linux-arm64.tar.gz`: Linux with glibc (untested)\n' "$V"
+            printf -- '- `context-flow-v%s-windows-x86_64.zip`: Windows (untested)\n\n' "$V"
+            printf 'Installation: see the «Installation» section of the README.\n'
           } > note.md
           cat note.md
 
       - name: Release
-        if: steps.v.outputs.nuova == 'si'
         env:
           GH_TOKEN: ${{ github.token }}
-          V: ${{ steps.v.outputs.versione }}
+          V: ${{ needs.versione.outputs.versione }}
         run: |
+          ls -la dist
           gh release create "v$V" --target "$(git rev-parse HEAD)" --title "context-flow v$V" \
-            --notes-file note.md dist/*.tar.gz dist/*.sha256
+            --notes-file note.md dist/*

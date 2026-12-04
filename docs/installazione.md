@@ -3,6 +3,12 @@
 Provato su macOS 15 con l'app desktop di Claude Code e con la CLI. Tutto sta nella cartella dell'utente:
 niente installazioni di sistema, niente `sudo`.
 
+Linux e Windows **non sono provati**: il binario si compila e le prove Rust girano nella CI, ma nessuno lo ha fatto
+girare con Claude Code. Al posto del LaunchAgent (passo 4) ci sono `proxy-rs/installa-linux.sh` (servizio utente
+di systemd, `~/.config/systemd/user/it.contextflow.passante.service`) e `proxy-rs/installa-windows.ps1` (attività
+pianificata all'accesso, `it.contextflow.passante`); i file di stato sono gli stessi, sotto
+`~/.claude/context-flow` (su Windows `%USERPROFILE%\.claude\context-flow`). Il resto di questa guida descrive macOS.
+
 | Percorso | Cosa |
 |---|---|
 | `~/.claude/context-flow/ca/` | CA locale (`ca.pem`) e certificato del proxy (`leaf.pem`, `leaf.key`) |

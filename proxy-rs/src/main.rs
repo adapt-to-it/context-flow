@@ -14,7 +14,7 @@ const PORTA: u16 = 47821;
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().collect();
-    let casa = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let casa = context_flow_proxy::casa();
     let porta = match argv.get(1) {
         Some(p) => match p.parse::<u16>() {
             Ok(n) => n,

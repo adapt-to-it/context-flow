@@ -93,8 +93,7 @@ impl Fold {
         let base = match std::env::var("CF_FOLD") {
             Ok(v) if !v.is_empty() => v,
             _ => {
-                let home = std::env::var("HOME").unwrap_or_default();
-                Path::new(&home).join(".claude").join("context-flow").to_string_lossy().into_owned()
+                crate::casa().join(".claude").join("context-flow").to_string_lossy().into_owned()
             }
         };
         Fold::nuovo(base)
