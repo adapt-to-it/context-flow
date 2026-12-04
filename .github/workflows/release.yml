@@ -138,17 +138,17 @@ jobs:
               [ -n "$PR_TESTO" ] && printf '%s\n\n' "$PR_TESTO"
             fi
             if [ -n "$PREC" ]; then
-              printf '## Modifiche da %s\n\n' "$PREC"
+              printf '## Changes since %s\n\n' "$PREC"
               git log "$PREC..HEAD" --no-merges --pretty='- %s (%h)'
             else
-              printf '## Modifiche\n\n'
+              printf '## Changes\n\n'
               git log --no-merges --pretty='- %s (%h)'
             fi
-            printf '\n## Pacchetti\n\n'
-            printf -- '- `context-flow-v%s-macos.tar.gz`: macOS, Apple Silicon e Intel (**provato**)\n' "$V"
-            printf -- '- `context-flow-v%s-linux-x86_64.tar.gz`, `-linux-arm64.tar.gz`: Linux con glibc (non provato)\n' "$V"
-            printf -- '- `context-flow-v%s-windows-x86_64.zip`: Windows (non provato)\n\n' "$V"
-            printf 'Installazione: sezione «Installazione» del README.\n'
+            printf '\n## Packages\n\n'
+            printf -- '- `context-flow-v%s-macos.tar.gz`: macOS, Apple Silicon and Intel (**tested**)\n' "$V"
+            printf -- '- `context-flow-v%s-linux-x86_64.tar.gz`, `-linux-arm64.tar.gz`: Linux with glibc (untested)\n' "$V"
+            printf -- '- `context-flow-v%s-windows-x86_64.zip`: Windows (untested)\n\n' "$V"
+            printf 'Installation: see the «Installation» section of the README.\n'
           } > note.md
           cat note.md
 
