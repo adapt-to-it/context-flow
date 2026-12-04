@@ -790,3 +790,15 @@ Bash dentro `originali/`. Riletture dello stesso file sorgente (Read senza modif
 nelle sessioni dal 10 al 23 nov, 13,3% in quelle dal 30 nov in poi (carichi diversi: indica solo che il fold non le
 ha fatte crescere). Conclusione: il segnale meccanico non sbaglia in modo visibile; i guasti sono stati di tempi e di
 forma (ordine dei ruoli, strumenti, riavvio), non di scelta. Haiku resta spento.
+
+## Compattazioni evitate (4 dic 2026)
+
+Dato certo: i `compact_boundary` delle trascrizioni. Sessioni principali, compattazioni automatiche: dal 15 al 29 nov
+156 in 352 sessioni-giorno (0,44 a sessione); dal 1 al 4 dic 6 in 127 (0,05); dal 3 dic 0 in 39. Le 6 sono tutte
+del 1–2 dic, prima delle correzioni (ruoli, strumenti, soglie per modello, riavvio).
+Stima delle evitate: contesto senza fold = contesto reale + 0,37 × caratteri tolti (tre livelli), soglia 367k
+(Opus/Fable) e 218k (Sonnet), dopo ogni compattazione si riparte da 40k. Dal 1 al 4 dic 51 sessioni avrebbero
+superato la soglia, picchi senza fold fino a 1,25M, per circa 64 compattazioni: tolte le 6 reali, ~58 evitate,
+coerente con il tasso di prima (0,44 × 127 ≈ 56). Sotto-agenti: 202 compattazioni su 206 sono dei junior Haiku di
+junior-team a 65–73k, un limite del plugin che il fold non tocca.
+3–4 dic: 8111 richieste, 0 errori del fold, 0 rifiuti; t_fold mediano 5 ms, massimo 1 s.
