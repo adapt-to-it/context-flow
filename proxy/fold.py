@@ -20,6 +20,8 @@ from fold_tipi import FINESTRA_BASE, ID_VALIDO, K_INIZIALE, K_MAX, K_MIN, PREDEF
 
 BASE = os.environ.get("CF_FOLD") or os.path.expanduser("~/.claude/context-flow")
 MAX_IDS = 20000  # identificativi di messaggio ricordati per ritrovare la conversazione di un continue
+RECENTI = 4  # ultimi identificativi di ogni conversazione su disco: l'ultimo può essere di una risposta troncata
+# dall'arresto del proxy, che Claude Code non ha visto e ripete col precedente (4 dic: due conversazioni perse così)
 MAX_SEGUITE = 64  # richieste seguite in attesa della fine dello stream
 MAX_BUFFER = 65536  # byte di stream accumulati per una richiesta seguita; oltre si rinuncia alla taratura
 USO = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
@@ -97,9 +99,15 @@ def _convs(sessione):
             convs[chiave]["L3"] = s.get("L3") or []
             convs[chiave]["ctx"], convs[chiave]["lungo_vuoto"] = s.get("ctx"), s.get("lungo_vuoto")
             convs[chiave]["cieca"] = True  # le misure dei messaggi non stanno su disco: le rifà il prossimo create
-            if s.get("id"):  # dopo un riavvio il continue che segue l'ultima risposta si ricollega
+            # dopo un riavvio il continue che segue una delle ultime risposte si ricollega
+            recenti = [i for i in (s.get("recenti") or []) if isinstance(i, str) and i]
+            if s.get("id"):
                 convs[chiave]["ultimo_id"] = s["id"]
-                _ids.setdefault(s["id"], (sessione, convs[chiave]))
+                if s["id"] not in recenti:
+                    recenti.append(s["id"])
+            convs[chiave]["recenti"] = recenti[-RECENTI:]
+            for i in convs[chiave]["recenti"]:
+                _ids.setdefault(i, (sessione, convs[chiave]))
         _sessioni[sessione] = convs
     return _sessioni[sessione]
 
@@ -111,7 +119,8 @@ def _salva(sessione):
     dati = {c: {"F": v["F"], "impronta": v["impronta"], "k": v["k"], "t": v["t"], "P": v["P"], "rotta": v.get("rotta", False),
                 "L2": v.get("L2") or [0, 0, []], "senza_l2": v.get("senza_l2", False),
                 "A": v.get("A"), "tA": v.get("tA"), "L3": v.get("L3") or [],
-                "id": v.get("ultimo_id"), "ctx": v.get("ctx"), "lungo_vuoto": v.get("lungo_vuoto")}
+                "id": v.get("ultimo_id"), "ctx": v.get("ctx"), "lungo_vuoto": v.get("lungo_vuoto"),
+                "recenti": v.get("recenti") or []}
             for c, v in _sessioni[sessione].items()}
     percorso = os.path.join(cartella, "stato.json")
     tmp = percorso + ".tmp"
@@ -124,6 +133,7 @@ def _ricorda(msg_id, sessione, conv):
     # con _lock tenuto
     _ids[msg_id] = (sessione, conv)
     conv["ultimo_id"] = msg_id
+    conv["recenti"] = ([i for i in conv.get("recenti") or [] if i != msg_id] + [msg_id])[-RECENTI:]
     while len(_ids) > MAX_IDS:
         del _ids[next(iter(_ids))]
 

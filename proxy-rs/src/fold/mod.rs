@@ -124,7 +124,8 @@ impl Fold {
         }
         let convs = stato::carica(&to_s(cartella_di(&self.base, sessione))).map_err(|e| e.to_string())?;
         for (chiave, conv) in convs.iter() {
-            if let Some(id) = &conv.ultimo_id {
+            // dopo un riavvio il continue che segue una delle ultime risposte si ricollega
+            for id in &conv.recenti {
                 st.ids
                     .entry(id.clone())
                     .or_insert_with(|| (sessione.to_string(), chiave.clone()));
@@ -1297,6 +1298,10 @@ fn usi_di(buf: &[u8]) -> Option<[i64; 3]> {
 fn ricorda(st: &mut Interno, msg_id: &str, sessione: &str, chiave: &str) {
     if let Some(conv) = st.sessioni.get_mut(sessione).and_then(|c| c.get_mut(chiave)) {
         conv.ultimo_id = Some(msg_id.to_string());
+        conv.recenti.retain(|i| i != msg_id);
+        conv.recenti.push(msg_id.to_string());
+        let via = conv.recenti.len().saturating_sub(stato::RECENTI);
+        conv.recenti.drain(..via);
     }
     st.ids
         .insert(msg_id.to_string(), (sessione.to_string(), chiave.to_string()));

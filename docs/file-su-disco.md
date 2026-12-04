@@ -26,6 +26,7 @@ scrive in modo atomico (`stato.json.tmp`, poi rinomina).
 | `id` | id dell'ultimo messaggio: dopo un riavvio collega il `continue` alla conversazione |
 | `ctx` | ultimo contesto misurato |
 | `lungo_vuoto` | stima del contesto quando il fold lungo non aveva niente da archiviare: il prossimo 404 aspetta altra crescita |
+| `recenti` | gli ultimi 4 id di risposta: se l'arresto del proxy tronca una risposta già iniziata, Claude Code ripete la richiesta col precedente e la conversazione si ricollega lo stesso |
 
 ### `originali/`
 

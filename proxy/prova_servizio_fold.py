@@ -506,4 +506,22 @@ delta = [{"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_r27
          {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_r27", "content": "corto"}]}]
 rec, out = manda(m, corpo(delta, prev=ident(232)))
 assert rec["fold"].get("provoca") and rec["fold"].get("cieca") and not rec["fold"].get("turno"), rec.get("fold")
+# 28. l'arresto del proxy tronca una risposta già iniziata: su disco il suo id è l'ultimo, ma Claude Code non l'ha
+# vista e ripete la richiesta col precedente (4 dic, passaggio al Rust). Gli ultimi id su disco la ricollegano.
+m = carica()
+imposta(alta=10**9, guadagno=10**9, minimo=10**9, pausa_provoca=0, lungo=False)
+primo = corpo(delta, prev=ident(232))
+rec, out = manda(m, primo)
+assert out is None, rec.get("fold")
+rispondi(m, rec, 240, primo)
+ripetuto = corpo(delta, prev=ident(240))
+rec, out = manda(m, ripetuto)
+rispondi(m, rec, 241, ripetuto)  # la risposta che l'arresto tronca: il client non la vede
+stato = json.load(open(os.path.join(BASE, "fold", S, "stato.json")))
+voce = [v for v in stato.values() if v.get("id") == ident(241)]
+assert voce and voce[0]["recenti"][-2:] == [ident(240), ident(241)], voce
+m = carica()
+imposta(alta=1, guadagno=10**9, minimo=10**9, pausa_provoca=0, lungo=False)
+rec, out = manda(m, ripetuto)
+assert rec["fold"].get("provoca") and rec["fold"].get("cieca"), rec.get("fold")
 print("fold in servizio: ok")

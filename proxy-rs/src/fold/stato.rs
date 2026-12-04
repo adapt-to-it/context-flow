@@ -322,6 +322,8 @@ pub struct Conv {
     pub l3: Vec<usize>,
     pub cieca: bool,
     pub ultimo_id: Option<String>,
+    /// gli ultimi RECENTI identificativi, il più recente in fondo (voce "recenti")
+    pub recenti: Vec<String>,
     pub lungo_vuoto: Option<i64>,
     pub senza_punti: bool,
 }
@@ -349,11 +351,15 @@ impl Conv {
             l3: Vec::new(),
             cieca: false,
             ultimo_id: None,
+            recenti: Vec::new(),
             lungo_vuoto: None,
             senza_punti: false,
         }
     }
 }
+
+/// Ultimi identificativi di ogni conversazione su disco (RECENTI di fold.py).
+pub const RECENTI: usize = 4;
 
 /// Le conversazioni di una sessione da <cartella>/stato.json (vuoto se il file manca), come _convs: cieca vera,
 /// ultimo_id dalla voce "id".
@@ -395,6 +401,18 @@ fn conv_da_json(chiave: &str, s: &Value) -> io::Result<Conv> {
     c.ultimo_id = opz(o, "id", |v| v.as_str().map(str::to_string))?.filter(|id| !id.is_empty());
     c.ctx = opz(o, "ctx", Value::as_i64)?;
     c.lungo_vuoto = opz(o, "lungo_vuoto", Value::as_i64)?;
+    let mut recenti: Vec<String> = o
+        .get("recenti")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).filter(|i| !i.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default();
+    if let Some(id) = &c.ultimo_id {
+        if !recenti.contains(id) {
+            recenti.push(id.clone());
+        }
+    }
+    let via = recenti.len().saturating_sub(RECENTI);
+    c.recenti = recenti.split_off(via);
     c.cieca = true;
     Ok(c)
 }
@@ -486,6 +504,10 @@ fn conv_a_json(c: &Conv) -> Value {
     m.insert(
         "lungo_vuoto".to_string(),
         c.lungo_vuoto.map_or(Value::Null, Value::from),
+    );
+    m.insert(
+        "recenti".to_string(),
+        Value::Array(c.recenti.iter().cloned().map(Value::String).collect()),
     );
     Value::Object(m)
 }
