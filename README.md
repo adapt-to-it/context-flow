@@ -1,16 +1,71 @@
-# context-flow
+<!--
+context-flow: Claude Code context compression proxy. Stop Claude Code auto-compact, keep the context window small,
+keep prompt caching hot, recover every folded tool result from disk. Rust, local, open source (MIT).
+-->
 
-A local proxy for Claude Code that **folds** the conversation instead of summarizing it: tool results, thinking
-blocks and old turns are replaced by a short line with the path of the original, which stays on disk and which the
-model can read back with `Read`. The context stays below the compaction threshold and the API cache keeps working,
-because the fold is reproducible byte for byte.
+# context-flow — stop Claude Code auto-compaction with a local context-folding proxy
 
-Claude Code knows nothing about it: its local history stays intact, nothing shows up in the app, no hooks. The
-proxy only sees Claude Code's requests to `api.anthropic.com`; everything else goes through a blind tunnel.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/adapt-to-it/context-flow)](https://github.com/adapt-to-it/context-flow/releases)
+![Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)
+![Tested on macOS](https://img.shields.io/badge/tested%20on-macOS-lightgrey.svg)
 
-Status (December 2026): in service on a Mac since late November. Between December 1 and 4 it avoided about 58
-compactions in main sessions; since December 3 there have been none. Since December 4 the service runs on the
-Rust binary; the Python prototype remains as the reference.
+**context-flow** is a small local proxy for [Claude Code](https://claude.com/claude-code) that keeps long sessions
+alive: instead of letting the conversation hit the context limit and get **auto-compacted** into a lossy summary,
+it **folds** old tool results, thinking blocks and finished turns into one-line pointers to files on disk. The
+context window stays small and clean, **prompt caching keeps working** (reads and writes), and anything folded can
+be read back in milliseconds with `Read`.
+
+No summaries, no lost details, no plugin or hook inside Claude Code: point `HTTPS_PROXY` at it and your sessions
+simply stop compacting.
+
+## Results, measured
+
+Numbers from the proxy's own logs and the Claude Code transcripts on the machine where it runs every day (macOS,
+Opus and Sonnet sessions, November 23 – December 4, 2026). Before = the week without folding (18,706 requests);
+after = folding on every session (24,190 requests, 3.18 billion input tokens).
+
+| | Without context-flow | With context-flow |
+|---|---|---|
+| Auto-compactions in main sessions | 0.44 per session-day (156 in 352) | **0** since Dec 3 (39 session-days) |
+| Compactions avoided, Dec 1–4 | — | **~58** |
+| Requests above 300k tokens of context | 13.0% | **2.0%** |
+| Requests above 250k tokens | 26.9% | **8.4%** |
+| Context per request, median / p90 (Opus) | 195k / 313k tokens | **174k / 244k** tokens |
+| Input tokens read from the prompt cache | 97.2% | **96.2%** |
+| Time added by the fold, median / p99 | — | **5 ms / 98 ms** |
+| Memory of the proxy (Rust) | — | **~18 MB** in service |
+
+- **Fewer tokens in every request.** A folded request carries a median of 426k fewer characters, about **157k
+  fewer tokens** (up to ~730k on the largest conversations), estimated at 0.37 tokens per character.
+- **The cache survives.** Folding is deterministic byte for byte, so the folded prefix is cached and read back like
+  any other: 96% of all input tokens still come from cache reads. The price is a cache write when a conversation
+  folds for the first time (writes went from 2.7% to 3.7% of input tokens), paid once per conversation.
+- **No waiting for compaction.** An auto-compaction takes a median of 40 seconds (one took 101 s, sending 318k
+  uncached tokens). The fold takes 5 ms.
+- **Folded data is rarely needed, and always there.** Of ~4,700 folded tool results, 1.4% were read back. Every
+  original is kept on disk, never deleted.
+
+## Why context-flow
+
+- **Sessions don't compact anymore.** Auto-compact replaces your conversation with a summary written by the model:
+  file contents, error messages, decisions and exact outputs get lost, and the work slows down while it happens.
+  context-flow keeps the context below the threshold, so compaction never triggers.
+- **A cleaner context.** The window holds the current work, not 300k tokens of old logs, build output and file
+  dumps. Less stale noise for the model to trip over in long sessions.
+- **Nothing is thrown away.** Each folded item leaves the first 200 characters and a line like
+  `[context-flow: risultato piegato, 18431 caratteri in tutto. L'originale intero è nel file …/originali/toolu_….txt]`
+  ("folded result, 18,431 characters in total; the full original is in the file …"). The model reads it back with
+  `Read` when it needs it, at local-disk speed.
+- **Prompt caching, read and write.** Folds only move forward at moments that don't break the cache (cold after an
+  hour of pause, at the start of a turn, or above a high threshold), so cached prefixes keep being reused.
+- **Fast and light.** Written in Rust (tokio, hyper, rustls): 5 ms median per fold, about 18 MB of memory, no
+  runtime to install.
+- **Invisible to Claude Code.** Its local history stays intact; nothing changes in the app or the CLI. Everything
+  that is not a Claude Code request to `api.anthropic.com` goes through a blind tunnel.
+- **Safe by design.** The local CA can only sign for `api.anthropic.com` and its key is destroyed right after use.
+  The log holds only shapes, sizes and timings: never conversation text, never authorization headers. If the API
+  ever rejects a folded request, the proxy resends the original and leaves that conversation untouched.
 
 > Personal, experimental project. It depends on how Claude Code talks to the API (`thread` `create`/`continue`,
 > shape of the `CONNECT`): a new client version can make it blind.
@@ -19,9 +74,7 @@ Rust binary; the Python prototype remains as the reference.
 > them, each with its own install script, but nobody has ever run it with Claude Code on those systems: consider
 > it untested, and if you try it, please open an issue telling how it went.
 
-The documentation in `docs/` and the code comments are in Italian.
-
-## How it works, in short
+## How it works
 
 1. Claude Code uses the proxy as `HTTPS_PROXY` and trusts a local CA (`NODE_EXTRA_CA_CERTS`) that can only sign
    for `api.anthropic.com`.
@@ -29,13 +82,13 @@ The documentation in `docs/` and the code comments are in Italian.
    the fold up to a **frontier**; afterwards, the `continue` requests build on the folded version.
 3. The frontier only moves when it pays off: cold (after an hour of pause the cache is already gone), at the start
    of a turn, or warm above a high threshold. If a long turn sends no `create`, the proxy spoils the id of a
-   `continue` and the API answers 404: Claude Code then sends the whole history again.
+   `continue` and the API answers 404: Claude Code then sends the whole history again, and it gets folded.
 4. Three levels: (1) large tool results and inputs, thinking, repeated reminders; (2) closed turns reduced to
    question and final answer; (3) old turns archived in a file, one line each.
-5. If the API rejects a folded request (400) the proxy resends the original, and from then on that conversation
-   passes through untouched.
+5. Thresholds scale with each model's context window, so sub-agents on smaller windows are folded too.
 
-Details in [docs/architettura.md](docs/architettura.md).
+Details in [docs/architettura.md](docs/architettura.md) (in Italian, like the rest of `docs/` and the code
+comments).
 
 ## Installation
 
@@ -92,9 +145,7 @@ echo '{"sessioni": ["*"]}' > ~/.claude/context-flow/fold.json
 
 ## Usage
 
-Once installed there is nothing to do: new sessions go through the proxy and the fold works on its own. When a
-result is folded, the conversation keeps a line with the path of the original, and the model reads it back with
-`Read` when it needs it.
+Once installed there is nothing to do: new sessions go through the proxy and the fold works on its own.
 
 | To | Command |
 |---|---|
@@ -111,6 +162,39 @@ settings are described in [docs/configurazione.md](docs/configurazione.md).
 
 Differences outside macOS: the log does not record which program opened the connection (the field is optional)
 and, on Windows, the state folders don't get 700 permissions but inherit those of the user profile.
+
+## FAQ
+
+**How do I stop Claude Code from auto-compacting?**
+You can turn auto-compact off, but then a long session simply hits the context limit. context-flow keeps the
+context below the threshold by folding what is no longer needed, so the session keeps going and compaction never
+fires: zero compactions in main sessions since December 3, 2026, on the machine it runs on.
+
+**Does it break prompt caching?**
+No. The fold is deterministic and only advances at cache-friendly moments: 96.2% of input tokens are still read
+from cache. A conversation pays one extra cache write the first time it is folded.
+
+**Does the model lose information?**
+Nothing is deleted. Each folded item is replaced by a pointer to the original file, which the model reads back
+with `Read` when needed (1.4% of folded results were read back in practice). Compaction, by contrast, replaces the
+whole conversation with a summary.
+
+**Does a cleaner context reduce hallucinations?**
+That is the intent: long sessions full of stale tool output give the model more irrelevant material to get
+confused by, and context-flow keeps that material out of the window. We have not measured hallucination rates;
+the measured effects are the ones in the table above.
+
+**Does it slow Claude Code down?**
+The fold adds 5 ms at the median (98 ms at p99) on top of an API wait of about one second, and it removes the
+40-second pauses of auto-compaction.
+
+**Is it safe to put a TLS proxy in front of Claude Code?**
+The proxy runs on `127.0.0.1` only. The local CA is restricted by name constraints to `api.anthropic.com` and its
+private key is destroyed after signing the proxy's certificate, so it cannot be used to impersonate any other
+site. Credentials pass through untouched and are never logged.
+
+**Which platforms are supported?**
+macOS is tested and in daily use. Linux and Windows builds are published but untested.
 
 ## Releases
 
@@ -148,4 +232,5 @@ permissions) and are never deleted. The fold code only sees request bodies, neve
 
 ## License
 
-MIT: see [LICENSE](LICENSE).
+MIT: see [LICENSE](LICENSE). context-flow is an independent project, not affiliated with or endorsed by
+Anthropic. Claude and Claude Code are trademarks of Anthropic.
