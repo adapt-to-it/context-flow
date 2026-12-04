@@ -78,3 +78,7 @@ tutte). Per fermarlo all'istante: `touch ~/.claude/context-flow/fold-spento`.
 Il log contiene solo forma, dimensioni, tempi ed etichette: mai testo delle conversazioni, mai intestazioni di
 autorizzazione. Gli originali piegati restano nella cartella dell'utente (`~/.claude/context-flow/fold/`, una cartella
 per sessione con permessi 700) e non si cancellano mai. Il codice del fold vede solo il corpo delle richieste, mai le credenziali.
+
+## Licenza
+
+MIT: vedi [LICENSE](LICENSE).
