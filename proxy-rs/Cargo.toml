@@ -1,0 +1,42 @@
+[package]
+name = "context-flow-proxy"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "passante"
+path = "src/main.rs"
+
+[[bin]]
+name = "fold-driver"
+path = "src/bin/fold_driver.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros", "process"] }
+hyper = { version = "1", features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+rustls-pemfile = "2"
+webpki-roots = "0.26"
+serde = "1"
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
+indexmap = "2"
+sha1_smol = "1"
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
+flate2 = "1"
+base64 = "0.22"
+libc = "0.2"
+
+[dev-dependencies]
+rcgen = "0.13"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"

@@ -15,7 +15,7 @@ adesso = [1_000_000.0]
 
 def carica():
     """Carica il modulo come fa passante.py; l'orologio è quello della prova."""
-    spec = importlib.util.spec_from_file_location("piega", os.path.join(QUI, "fold.py"))
+    spec = importlib.util.spec_from_file_location("piega", os.path.join(QUI, "fold_rs.py" if os.environ.get("CF_FOLD_RS") else "fold.py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     m.ora = lambda: adesso[0]

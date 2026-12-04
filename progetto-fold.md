@@ -811,3 +811,25 @@ transito; corpo di /v1/messages mediano 101 kB, 90° 230 kB, massimo 14,5 MB. Py
 il parse, 11,4 MB di picco con copia e serializzazione (circa 9,5 volte il corpo), 16 ms; oggi ogni corpo è letto con
 json.loads tre volte (passante, ombra, fold). Tempo del fold: 5 ms mediano, 1 s massimo, contro 0,84 s di attesa
 dell'API. L'interprete è /usr/bin/python3, cioè il Python 3.9 di Xcode.
+
+## Il passante in Rust (4 dic 2026)
+
+`proxy-rs/`: tokio, hyper, rustls, serde_json. Porta di passante.py, fold.py, fold_nucleo.py, fold_tipi.py e
+ombra.py, con gli stessi file su disco (`stato.json`, `originali/`, `fold.json`) e lo stesso log JSONL, chiavi
+nello stesso ordine. Il corpo si legge una volta sola; i corpi da 256 kB in su si analizzano uno alla volta; dopo
+un corpo grande le pagine libere tornano al sistema (`malloc_zone_pressure_relief`).
+Prove: `cargo test` (nucleo, ritento, unità), la prova di servizio del Python eseguita sul fold Rust
+(`proxy-rs/prove/servizio.sh`), equivalenza Rust contro Python byte per byte con lo stesso stato, subentro a metà
+conversazione compreso (`proxy-rs/prove/equivalenza.sh --reali`: 180 scenari, 7200 passi, anche messaggi reali).
+Misura (`proxy-rs/prove/carico.py`, API finta locale, stesso carico per i due: 12 create da 1, 5, 10 e 15 MB, poi
+8 da 5 MB in parallelo, tutti piegati), due giri ciascuno:
+
+| | riposo, impronta | picco impronta | picco RSS | impronta dopo | 15 MB | 8×5 MB |
+|---|---|---|---|---|---|---|
+| Rust | 1,3 MB | 50–66 MB | 130–149 MB | 4,7–4,9 MB | 0,21–0,27 s | 0,55–0,58 s |
+| Python | 16 MB | 106–109 MB | 181–202 MB | 68–74 MB | 0,35–0,42 s | 0,78–0,88 s |
+
+Il picco resta proporzionale ai corpi in transito (il corpo grezzo, l'albero JSON e il corpo nuovo convivono per
+un attimo); a riposo e dopo il carico il Rust sta nell'obiettivo dei 10–40 MB. Il Python misurato è lo stesso del servizio
+(`/usr/bin/python3`, 3.9 di Xcode). Il LaunchAgent resta sul Python finché non si passa con
+`proxy-rs/installa-rs.sh` (indietro: `sh proxy/installa.sh fold`).
