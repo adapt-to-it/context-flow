@@ -68,7 +68,8 @@ un punto di cache libero, la frontiera ne riceve uno (`punti`).
    diventano i primi 200 caratteri più una nota con il percorso dell'originale in `originali/`. Gli input dei
    tool oltre `input` caratteri ricevono lo stesso trattamento. I thinking si tolgono. I promemoria identici a
    uno già visto si tolgono (`doppi`). Si piegano anche i file rimessi nel contesto dopo una compattazione
-   (`ripristinati`).
+   (`ripristinati`). Le immagini dei risultati dei tool (gli screenshot) diventano una nota con il percorso del
+   file decodificato, che il modello può riaprire con Read (`immagini`).
 2. **Secondo livello**, a freddo e, se `livello2_turno` è acceso, a inizio turno. I turni chiusi si riducono al
    messaggio dell'utente e alla risposta finale; il turno intero va in `originali/turno_*.json`. Restano al
    primo livello gli ultimi `tieni2` turni e quelli di cui si è riletto un originale da poco.

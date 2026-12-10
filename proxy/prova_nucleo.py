@@ -268,4 +268,33 @@ Y = [_u("a"), _a(_tu("r1", file_path="/p/a.py")), _tr("r1", "ok"), _a(_tx("ok"))
      _u("b"), _a(_tu("r2", path="/p/b"), _tu("r3", notebook_path="/p/c.ipynb"), _tu("r4", command="ls /p/z")), _tr("r2", "ok"), _a(_tx("ok"))]
 assert n.file_toccati(Y, 0, 4) == {"/p/a.py"} and n.file_toccati(Y, 4, 8) == {"/p/b", "/p/c.ipynb"}
 assert n.file_toccati(Y, 0, 8) == {"/p/a.py", "/p/b", "/p/c.ipynb"} and n.file_toccati(Y, 2, 4) == set()
+# immagini dei risultati dei tool: ognuna diventa una nota, il file decodificato resta su disco
+import base64
+from fold_tipi import NOTA_IMMAGINE
+d6 = os.path.join(tempfile.mkdtemp(), "s", "originali")
+png, jpg = b"\x89PNG\r\n\x1a\nfinto", b"\xff\xd8finto"
+_img = lambda tipo, dati, **altro: dict({"type": "image", "source": {"type": "base64", "media_type": tipo, "data": base64.b64encode(dati).decode()}}, **altro)
+I = [{"role": "user", "content": "guarda"},
+     {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_img1", "name": "shot", "input": {}}]},
+     {"role": "user", "content": [ris("toolu_img1", [{"type": "text", "text": "fatto"}, _img("image/png", png), _img("image/jpeg", jpg),
+                                                   _img("image/png", png, cache_control={"type": "ephemeral"}), _img("image/tiff", png)])]},
+     {"role": "assistant", "content": [{"type": "text", "text": "visto"}]}]
+I0 = copy.deepcopy(I)
+nota1, nota2 = (NOTA_IMMAGINE.format(path=os.path.join(d6, "toolu_img1_%d.%s" % x)) for x in ((1, "png"), (2, "jpg")))
+PIU_I = dict(PIU, immagini=True)
+assert n.risparmi(I, d6, 800, True, PIU_I) == [0, 0, -len(nota1) - len(nota2), 0] and I == I0
+assert n.risparmi(I, d6, 800, True, PIU) == [0, 0, 0, 0]  # senza la voce immagini non si piegano
+esito = n.piega(I, 3, d6, 800, True, PIU_I)
+assert esito == {"tolti": -len(nota1) - len(nota2), "blocchi": 0, "thinking": 0, "input": 0, "doppi": 0, "ripristinati": 0, "immagini": 2}, esito
+c = I[2]["content"][0]["content"]
+assert c == [I0[2]["content"][0]["content"][0], {"type": "text", "text": nota1}, {"type": "text", "text": nota2}] + I0[2]["content"][0]["content"][3:], c
+assert open(os.path.join(d6, "toolu_img1_1.png"), "rb").read() == png and open(os.path.join(d6, "toolu_img1_2.jpg"), "rb").read() == jpg
+assert sorted(os.listdir(d6)) == ["toolu_img1_1.png", "toolu_img1_2.jpg"]
+# base64 guasto: la nota resta, il file no (non si scrive spazzatura)
+G = copy.deepcopy(I0)
+G[2]["content"][0]["content"][1]["source"]["data"] = "non base64!"
+d7 = os.path.join(tempfile.mkdtemp(), "s", "originali")
+n.piega(G, 3, d7, 800, True, PIU_I)
+assert G[2]["content"][0]["content"][1] == {"type": "text", "text": NOTA_IMMAGINE.format(path=os.path.join(d7, "toolu_img1_1.png"))}
+assert sorted(os.listdir(d7)) == ["toolu_img1_2.jpg"]
 print("nucleo del fold: ok")

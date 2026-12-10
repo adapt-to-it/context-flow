@@ -36,6 +36,7 @@ Qui stanno i testi originali. **Non si cancellano mai**, perché le note nel con
 |---|---|
 | `<tool_use_id>.txt` | risultato di un tool piegato al primo livello |
 | `<tool_use_id>.input.json` | input di un tool piegato |
+| `<tool_use_id>_<n>.<png\|jpg\|gif\|webp>` | l'immagine n (da 1) di un risultato dei tool, decodificata dal base64 |
 | `turno_<hash>.json` | un turno chiuso dal secondo livello, intero |
 | `lungo_<hash>.json` | un turno archiviato dal fold lungo, intero, con i suoi fold |
 

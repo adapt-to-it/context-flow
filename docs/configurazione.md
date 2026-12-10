@@ -46,6 +46,7 @@ uguali, in `proxy-rs/src/fold/stato.rs`.
 | `thinking` | `true` | toglie i thinking prima della frontiera |
 | `doppi` | `true` | toglie i promemoria identici a uno già visto |
 | `ripristinati` | `true` | piega i file rimessi nel contesto dopo una compattazione |
+| `immagini` | `true` | piega le immagini dei risultati dei tool: il file resta in `originali/`, nel contesto una nota |
 
 ## Secondo livello
 

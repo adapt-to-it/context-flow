@@ -2,11 +2,13 @@
 
 Nessuno stato di modulo. Solo piega() e livello2() scrivono, e solo in cartella: gli originali piegati o i turni chiusi.
 """
+import base64
+import binascii
 import hashlib
 import json
 import os
 
-from fold_tipi import ID_VALIDO, INIZIO, LINEA_LUNGO, NOTA, NOTA_INPUT, NOTA_LUNGO, NOTA_TURNO, RIPETIBILE, RIPRISTINATO, SEGNO, SOGLIA_TURNO, STRUMENTI, TESTO_LUNGO
+from fold_tipi import ESTENSIONI_IMMAGINE, ID_VALIDO, INIZIO, LINEA_LUNGO, NOTA, NOTA_IMMAGINE, NOTA_INPUT, NOTA_LUNGO, NOTA_TURNO, RIPETIBILE, RIPRISTINATO, SEGNO, SOGLIA_TURNO, STRUMENTI, TESTO_LUNGO
 
 
 def _sgombra(x):
@@ -101,6 +103,32 @@ def _input(b, soglia, cartella):
     return inp, nuovo
 
 
+def _immagini(b, cartella):
+    # (blocco nuovo, file da scrivere, caratteri aggiunti) se un tool_result contiene immagini in base64, altrimenti None.
+    # Ogni immagine diventa una nota col percorso del file; un'immagine con cache_control resta com'è.
+    if not isinstance(b, dict) or b.get("type") != "tool_result" or not isinstance(b.get("content"), list):
+        return None
+    i = b.get("tool_use_id")
+    if not isinstance(i, str) or not ID_VALIDO.match(i):
+        return None
+    nuovo, scritture, aggiunti = [], [], 0
+    for n, x in enumerate(b["content"]):
+        s = x.get("source") if isinstance(x, dict) and x.get("type") == "image" and "cache_control" not in x else None
+        tipo = s.get("media_type") if isinstance(s, dict) and s.get("type") == "base64" and isinstance(s.get("data"), str) else None
+        est = ESTENSIONI_IMMAGINE.get(tipo) if isinstance(tipo, str) else None
+        if est is None:
+            nuovo.append(x)
+            continue
+        nome = "%s_%d.%s" % (i, n, est)
+        nota = NOTA_IMMAGINE.format(path=os.path.join(cartella, nome))
+        scritture.append((nome, s["data"]))
+        nuovo.append({"type": "text", "text": nota})
+        aggiunti += len(nota)
+    if not scritture:
+        return None
+    return dict(b, content=nuovo), scritture, aggiunti
+
+
 def _ripristinato(b, soglia, cartella):
     # (testo originale, sostituto, nome del file) se il testo è un file rimesso nel contesto e si piega, altrimenti None
     # solo un promemoria intero (comincia con <system-reminder>) che dichiara subito di essere un file riletto:
@@ -150,7 +178,7 @@ def _tratta(m, cartella, soglia, thinking, piu, visti, testata):
     """Ritorna (contenuto nuovo oppure None, risparmio, conteggi, file da scrivere) di un messaggio, senza toccarlo.
     visti: i promemoria già visti nei messaggi precedenti; testata: il messaggio sta nella testata di un turno."""
     content = m.get("content")
-    conta = {"blocchi": 0, "thinking": 0, "input": 0, "doppi": 0, "ripristinati": 0}
+    conta = {"blocchi": 0, "thinking": 0, "input": 0, "doppi": 0, "ripristinati": 0, "immagini": 0}
     scritture = []
     doppi = piu is not None and piu["doppi"] and not testata and m.get("role") == "system"
     if isinstance(content, str):
@@ -182,6 +210,14 @@ def _tratta(m, cartella, soglia, thinking, piu, visti, testata):
             nuovo.append(dict(b, content=sost))
             continue
         if piu is not None:
+            f = _immagini(b, cartella) if piu.get("immagini") else None
+            if f is not None:
+                blocco, imm, aggiunti = f
+                scritture += imm
+                tolti -= aggiunti  # nel profilo un'immagine vale 0 caratteri: la nota li aggiunge
+                conta["immagini"] += len(imm)
+                nuovo.append(blocco)
+                continue
             f = _input(b, piu["input"], cartella)
             if f is not None:
                 inp, nuovo_inp = f
@@ -224,6 +260,17 @@ def _scorri(messages, cartella, soglia, thinking, piu):
 
 def _scrivi(cartella, nome, testo):
     os.makedirs(cartella, mode=0o700, exist_ok=True)
+    if nome.rsplit(".", 1)[-1] in ESTENSIONI_IMMAGINE.values():  # testo è il base64 dell'immagine
+        try:
+            dati = base64.b64decode(testo, validate=True)
+        except (binascii.Error, ValueError):
+            return
+        try:
+            with open(os.path.join(cartella, nome), "xb") as f:
+                f.write(dati)
+        except FileExistsError:
+            pass
+        return
     try:
         with open(os.path.join(cartella, nome), "x", encoding="utf-8") as f:
             f.write(testo)
@@ -237,6 +284,7 @@ def risparmi(messages, cartella, soglia, thinking, piu=None):
 
 def piega(messages, F, cartella, soglia, thinking, piu=None):
     chiavi = ["blocchi", "thinking"] + (["input", "doppi", "ripristinati"] if piu is not None else [])
+    chiavi += ["immagini"] if piu is not None and piu.get("immagini") else []
     esito = {"tolti": 0, **{k: 0 for k in chiavi}}
     for m, (nuovo, tolti, conta, scritture) in zip(messages[:F], _scorri(messages[:F], cartella, soglia, thinking, piu)):
         for nome, testo in scritture:

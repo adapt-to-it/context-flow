@@ -31,6 +31,7 @@ pub struct Cfg {
     pub input: usize,
     pub doppi: bool,
     pub ripristinati: bool,
+    pub immagini: bool,
     pub livello2: bool,
     pub tieni2: usize,
     pub recenti2: usize,
@@ -66,6 +67,7 @@ impl Cfg {
             input: 2000,
             doppi: true,
             ripristinati: true,
+            immagini: true,
             livello2: true,
             tieni2: 2,
             recenti2: 3,
@@ -114,6 +116,7 @@ impl Cfg {
                 "input" => in_usize(v, &mut self.input),
                 "doppi" => in_bool(v, &mut self.doppi),
                 "ripristinati" => in_bool(v, &mut self.ripristinati),
+                "immagini" => in_bool(v, &mut self.immagini),
                 "livello2" => in_bool(v, &mut self.livello2),
                 "tieni2" => in_usize(v, &mut self.tieni2),
                 "recenti2" => in_usize(v, &mut self.recenti2),
@@ -163,6 +166,7 @@ impl Cfg {
         m.insert("input".to_string(), Value::from(self.input));
         m.insert("doppi".to_string(), Value::Bool(self.doppi));
         m.insert("ripristinati".to_string(), Value::Bool(self.ripristinati));
+        m.insert("immagini".to_string(), Value::Bool(self.immagini));
         m.insert("livello2".to_string(), Value::Bool(self.livello2));
         m.insert("tieni2".to_string(), Value::from(self.tieni2));
         m.insert("recenti2".to_string(), Value::from(self.recenti2));

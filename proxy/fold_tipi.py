@@ -5,6 +5,8 @@ INIZIO = 200  # caratteri dell'originale che restano in testa al sostituto
 NOTA = ("\n[context-flow: risultato piegato, {n} caratteri in tutto. "
         "L'originale intero è nel file {path}: rileggilo con Read se ti serve.]")
 NOTA_INPUT = "\n[context-flow: input piegato, {n} caratteri in tutto. L'originale intero è nel file {path}.]"
+NOTA_IMMAGINE = "[context-flow: immagine piegata. L'originale è nel file {path}: aprilo con Read se ti serve.]"
+ESTENSIONI_IMMAGINE = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
 NOTA_TURNO = ("[context-flow: i passi intermedi di questo turno ({n} messaggi: chiamate ai tool e risultati) sono stati "
               "tolti dalla cronologia; resta la risposta finale. Il dettaglio è nel file {path}: rileggilo con Read "
               "se ti serve.]")
@@ -35,6 +37,7 @@ PREDEFINITI = {
     "input": 2000,         # caratteri oltre i quali l'input di un tool si piega; 0 = mai
     "doppi": True,         # toglie i promemoria identici a uno già visto (fuori dalla testata dei turni)
     "ripristinati": True,  # piega i file rimessi nel contesto dopo una compattazione
+    "immagini": True,      # piega le immagini dei risultati dei tool (gli screenshot): il file resta su disco
     "livello2": True,      # a freddo chiude i turni vecchi: restano messaggio dell'utente e risposta finale
     "tieni2": 2,           # ... tranne gli ultimi turni chiusi, che restano al primo livello
     "recenti2": 3,         # ... e quelli di cui si è riletto un originale in uno degli ultimi turni
