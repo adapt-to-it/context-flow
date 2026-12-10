@@ -845,7 +845,7 @@ dei risultati (ANSI, barre di avanzamento, righe ripetute) vale invece lo 0,3% d
 
 Ora il primo livello piega anche le immagini, prima della frontiera e solo quando la frontiera si sposta, come
 il testo: ogni immagine in base64 di un `tool_result` diventa la nota con il percorso di
-`originali/<tool_use_id>_<n>.<estensione>`, il file decodificato che Read sa aprire. Restano com'erano le immagini
+`originali/<tool_use_id>_<n>.<estensione>` (n: posizione del blocco nel risultato, da 0), il file decodificato che Read sa aprire. Restano com'erano le immagini
 con `cache_control`, i tipi fuori da png/jpeg/gif/webp e il base64 non valido. Nel profilo un'immagine vale 0
 caratteri, quindi la nota conta come caratteri aggiunti: il guadagno stimato non cresce e la frontiera non si
 sposta per le immagini. Il log ha `immagini` nel campo `fold`. Equivalenza Python/Rust verde su 1000 scenari, 10
