@@ -6,6 +6,9 @@ pub const INIZIO: usize = 200; // caratteri (code point) dell'originale che rest
 pub const NOTA: &str = "\n[context-flow: risultato piegato, {n} caratteri in tutto. L'originale intero è nel file {path}: rileggilo con Read se ti serve.]";
 pub const NOTA_INPUT: &str = "\n[context-flow: input piegato, {n} caratteri in tutto. L'originale intero è nel file {path}.]";
 pub const NOTA_TURNO: &str = "[context-flow: i passi intermedi di questo turno ({n} messaggi: chiamate ai tool e risultati) sono stati tolti dalla cronologia; resta la risposta finale. Il dettaglio è nel file {path}: rileggilo con Read se ti serve.]";
+pub const NOTA_IMMAGINE: &str = "[context-flow: immagine piegata. L'originale è nel file {path}: aprilo con Read se ti serve.]";
+/// media_type delle immagini che si piegano → estensione del file (ESTENSIONI_IMMAGINE del Python)
+pub const ESTENSIONI_IMMAGINE: [(&str, &str); 4] = [("image/png", "png"), ("image/jpeg", "jpg"), ("image/gif", "gif"), ("image/webp", "webp")];
 pub const SOGLIA_TURNO: usize = 1500;
 pub const TTL_CACHE: f64 = 3600.0;
 pub const SEGNO: &str = "…";

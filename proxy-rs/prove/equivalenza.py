@@ -1,6 +1,7 @@
 """Equivalenza: a parità di scenario il fold Rust (proxy/fold_rs.py) produce gli stessi byte del fold Python (proxy/fold.py).
 Uso: python3 proxy-rs/prove/equivalenza.py [--semi N] [--passi M] [--seme S] [--reali]
 Lo lancia proxy-rs/prove/equivalenza.sh, che costruisce prima il driver Rust."""
+import base64
 import argparse, copy, glob, importlib.util, json, os, random, shutil, sys, tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -37,6 +38,7 @@ def fold_casuale(rng):
         cfg[k] = rng.random() < 0.5
     cfg["freddo"] = rng.choice([0, 600, 3600])
     cfg["pausa_provoca"] = rng.choice([0, 60, 600])
+    cfg["immagini"] = rng.random() < 0.8
     return cfg
 
 
@@ -70,6 +72,21 @@ def assistente(rng, ids):
     return {"role": "assistant", "content": blocchi}
 
 
+def immagini_casuali(rng):
+    """Un risultato con screenshot: png e jpeg, a volte con cache_control, un tipo ignoto o un base64 guasto."""
+    out = [{"type": "text", "text": "schermata"}] if rng.random() < 0.6 else []
+    for _ in range(rng.randint(1, 3)):
+        tipo = rng.choice(["image/png", "image/jpeg", "image/png", "image/tiff"])
+        dati = base64.b64encode(bytes(rng.randint(0, 255) for _ in range(rng.randint(1, 300)))).decode()
+        if rng.random() < 0.1:
+            dati = "guasto!" + dati
+        b = {"type": "image", "source": {"type": "base64", "media_type": tipo, "data": dati}}
+        if rng.random() < 0.1:
+            b["cache_control"] = {"type": "ephemeral"}
+        out.append(b)
+    return out
+
+
 def risultati(rng, ids):
     blocchi = []
     for id_ in ids:
@@ -78,6 +95,8 @@ def risultati(rng, ids):
             contenuto = ("riga %d " % rng.randint(0, 9)) * rng.randint(1, 500)
         elif r < 0.7:
             contenuto = "ok"
+        elif r < 0.85:
+            contenuto = immagini_casuali(rng)
         else:
             contenuto = [{"type": "text", "text": rng.choice(TESTI) * rng.randint(1, 400)}]
         blocchi.append({"type": "tool_result", "tool_use_id": id_, "content": contenuto})

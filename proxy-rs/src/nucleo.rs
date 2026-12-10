@@ -13,6 +13,7 @@ pub struct Piu {
     pub input: usize,
     pub doppi: bool,
     pub ripristinati: bool,
+    pub immagini: bool,
 }
 
 /// Esito di piega(): con piu None, input/doppi/ripristinati restano 0 (il Python non ha quelle chiavi).
@@ -24,6 +25,7 @@ pub struct Piegato {
     pub input: usize,
     pub doppi: usize,
     pub ripristinati: usize,
+    pub immagini: usize,
 }
 
 /// Elemento della lista nuova di livello2/livello3: un messaggio della lista originale (per indice, al posto
@@ -143,6 +145,39 @@ fn testo_di(content: Option<&Value>) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// _immagini del Python: prende il blocco e lo restituisce com'è (Err) se non ha immagini da piegare, altrimenti
+/// (blocco nuovo, file da scrivere come (nome, base64), caratteri aggiunti). Il base64 si sposta, non si copia.
+fn immagini(mut b: Value, cartella: &str) -> Result<(Value, Vec<(String, String)>, i64), Value> {
+    let id = match b.get("tool_use_id").and_then(Value::as_str) {
+        Some(i) if tipo(&b) == Some("tool_result") && tipi::ID_VALIDO.is_match(i) => i.to_string(),
+        _ => return Err(b),
+    };
+    let Some(Value::Array(content)) = b.get_mut("content") else { return Err(b) };
+    let mut scritture = Vec::new();
+    let mut aggiunti: i64 = 0;
+    for (n, x) in content.iter_mut().enumerate() {
+        if tipo(x) != Some("image") || x.get("cache_control").is_some() {
+            continue;
+        }
+        let Some(s) = x.get_mut("source") else { continue };
+        if s.get("type").and_then(Value::as_str) != Some("base64") || !s.get("data").is_some_and(Value::is_string) {
+            continue;
+        }
+        let mt = s.get("media_type").and_then(Value::as_str);
+        let Some(&(_, est)) = tipi::ESTENSIONI_IMMAGINE.iter().find(|(t, _)| Some(*t) == mt) else { continue };
+        let nome = format!("{id}_{n}.{est}");
+        let nota = tipi::NOTA_IMMAGINE.replace("{path}", &tipi::percorso(cartella, &nome));
+        let Value::String(dati) = s["data"].take() else { unreachable!() };
+        scritture.push((nome, dati));
+        aggiunti += pyjson::plen(&nota) as i64;
+        *x = json!({"type": "text", "text": nota});
+    }
+    if scritture.is_empty() {
+        return Err(b);
+    }
+    Ok((b, scritture, aggiunti))
 }
 
 fn piegabile(b: &Value, soglia: usize, cartella: &str) -> Option<(String, String)> {
@@ -326,6 +361,19 @@ fn tratta(
             nuovo.push(o);
             continue;
         }
+        let b = match piu {
+            Some(p) if p.immagini => match immagini(b, cartella) {
+                Ok((blocco, imm, aggiunti)) => {
+                    tolti -= aggiunti; // nel profilo un'immagine vale 0 caratteri: la nota li aggiunge
+                    conta.immagini += imm.len();
+                    scritture.extend(imm);
+                    nuovo.push(blocco);
+                    continue;
+                }
+                Err(b) => b,
+            },
+            _ => b,
+        };
         if let Some(p) = piu {
             if let Some((inp, nuovo_inp)) = input_da_piegare(&b, p.input, cartella) {
                 let id = b["id"].as_str().unwrap_or("").to_string();
@@ -379,12 +427,31 @@ fn scorri(messages: &[Value], cartella: &str, soglia: usize, thinking: bool, piu
 fn scrivi_file(cartella: &str, nome: &str, testo: &str) -> io::Result<()> {
     // makedirs(cartella, mode=0o700, exist_ok=True), poi il file come nuovo: un file già presente non si tocca
     crate::crea_cartella_privata(cartella)?;
+    let est = nome.rsplit('.').next().unwrap_or("");
+    let immagine;
+    let dati: &[u8] = if tipi::ESTENSIONI_IMMAGINE.iter().any(|(_, e)| *e == est) {
+        // testo è il base64 dell'immagine: come b64decode(validate=True), un base64 guasto non si scrive
+        use base64::Engine;
+        const B64: base64::engine::GeneralPurpose = base64::engine::GeneralPurpose::new(
+            &base64::alphabet::STANDARD,
+            base64::engine::GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true),
+        );
+        match B64.decode(testo) {
+            Ok(d) => {
+                immagine = d;
+                &immagine
+            }
+            Err(_) => return Ok(()),
+        }
+    } else {
+        testo.as_bytes()
+    };
     match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(tipi::percorso(cartella, nome))
     {
-        Ok(mut f) => f.write_all(testo.as_bytes()),
+        Ok(mut f) => f.write_all(dati),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(e) => Err(e),
     }
@@ -423,6 +490,7 @@ pub fn piega(
         totale.input += conta.input;
         totale.doppi += conta.doppi;
         totale.ripristinati += conta.ripristinati;
+        totale.immagini += conta.immagini;
     }
     Ok(totale)
 }

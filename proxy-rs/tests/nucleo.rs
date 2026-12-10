@@ -224,7 +224,7 @@ fn tr(i: &str, t: &str) -> Value {
 #[test]
 fn input_doppi_e_ripristinati() {
     let d2 = cartella("input", &["s", "originali"]);
-    let piu = Piu { input: 2000, doppi: true, ripristinati: true };
+    let piu = Piu { input: 2000, doppi: true, ripristinati: true, immagini: false };
     let r = "Concise output style is active. Be concise.";
     let z = "The user hasn't heard from you in a while";
     let ae = "The following deferred tools are now available";
@@ -290,7 +290,7 @@ fn input_doppi_e_ripristinati() {
     let esito = piega(&mut m2, 15, &d2, 800, true, Some(&piu)).unwrap();
     assert_eq!(
         esito,
-        Piegato { tolti: attesi.iter().sum(), blocchi: 0, thinking: 0, input: 1, doppi: 5, ripristinati: 1 }
+        Piegato { tolti: attesi.iter().sum(), blocchi: 0, thinking: 0, input: 1, doppi: 5, ripristinati: 1, immagini: 0 }
     );
     assert_eq!(
         m2[0]["content"],
@@ -579,4 +579,46 @@ fn file_toccati_tra_due_indici() {
     assert_eq!(file_toccati(&y, 4, 8), set_str(&["/p/b", "/p/c.ipynb"]));
     assert_eq!(file_toccati(&y, 0, 8), set_str(&["/p/a.py", "/p/b", "/p/c.ipynb"]));
     assert_eq!(file_toccati(&y, 2, 4), set_str(&[]));
+}
+
+#[test]
+fn immagini_dei_risultati() {
+    // ognuna diventa una nota, il file decodificato resta su disco; cache_control e tipi ignoti restano
+    use base64::Engine;
+    let b64 = |d: &[u8]| base64::engine::general_purpose::STANDARD.encode(d);
+    let (png, jpg) = (b"\x89PNG\r\n\x1a\nfinto".as_slice(), b"\xff\xd8finto".as_slice());
+    let img = |t: &str, d: &[u8]| json!({"type": "image", "source": {"type": "base64", "media_type": t, "data": b64(d)}});
+    let d6 = cartella("immagini", &["s", "originali"]);
+    let mut con_cc = img("image/png", png);
+    con_cc["cache_control"] = json!({"type": "ephemeral"});
+    let contenuto = json!([{"type": "text", "text": "fatto"}, img("image/png", png), img("image/jpeg", jpg), con_cc, img("image/tiff", png)]);
+    let mut m = vec![
+        u("guarda"),
+        asst(vec![json!({"type": "tool_use", "id": "toolu_img1", "name": "shot", "input": {}})]),
+        json!({"role": "user", "content": [ris("toolu_img1", contenuto.clone())]}),
+        asst(vec![json!({"type": "text", "text": "visto"})]),
+    ];
+    let m0 = m.clone();
+    let nota = |d: &str, n: &str| tipi::NOTA_IMMAGINE.replace("{path}", &tipi::percorso(d, n));
+    let (n1, n2) = (nota(&d6, "toolu_img1_1.png"), nota(&d6, "toolu_img1_2.jpg"));
+    let si = Piu { input: 2000, doppi: true, ripristinati: true, immagini: true };
+    let no = Piu { immagini: false, ..si };
+    assert_eq!(risparmi(&m, &d6, 800, true, Some(&si)), vec![0, 0, -lunghezza(&n1) - lunghezza(&n2), 0]);
+    assert_eq!(risparmi(&m, &d6, 800, true, Some(&no)), vec![0, 0, 0, 0]);
+    assert_eq!(m, m0);
+    let esito = piega(&mut m, 3, &d6, 800, true, Some(&si)).unwrap();
+    assert_eq!(esito, Piegato { tolti: -lunghezza(&n1) - lunghezza(&n2), immagini: 2, ..Default::default() });
+    let c = contenuto.as_array().unwrap();
+    let atteso = json!([c[0], {"type": "text", "text": n1}, {"type": "text", "text": n2}, c[3], c[4]]);
+    assert_eq!(m[2]["content"][0]["content"], atteso);
+    assert_eq!(fs::read(tipi::percorso(&d6, "toolu_img1_1.png")).unwrap(), png);
+    assert_eq!(fs::read(tipi::percorso(&d6, "toolu_img1_2.jpg")).unwrap(), jpg);
+    assert_eq!(nomi(&d6), vec!["toolu_img1_1.png", "toolu_img1_2.jpg"]);
+    // base64 guasto: la nota resta, il file no
+    let d7 = cartella("immagini-guaste", &["s", "originali"]);
+    let mut g = m0.clone();
+    g[2]["content"][0]["content"][1]["source"]["data"] = json!("non base64!");
+    piega(&mut g, 3, &d7, 800, true, Some(&si)).unwrap();
+    assert_eq!(g[2]["content"][0]["content"][1], json!({"type": "text", "text": nota(&d7, "toolu_img1_1.png")}));
+    assert_eq!(nomi(&d7), vec!["toolu_img1_2.jpg"]);
 }

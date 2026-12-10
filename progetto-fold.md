@@ -833,3 +833,20 @@ Il picco resta proporzionale ai corpi in transito (il corpo grezzo, l'albero JSO
 un attimo); a riposo e dopo il carico il Rust sta nell'obiettivo dei 10–40 MB. Il Python misurato è lo stesso del servizio
 (`/usr/bin/python3`, 3.9 di Xcode). Il LaunchAgent resta sul Python finché non si passa con
 `proxy-rs/installa-rs.sh` (indietro: `sh proxy/installa.sh fold`).
+
+## Immagini dei risultati dei tool (10 dicembre 2026)
+
+Misura dalle trascrizioni dal 5 dicembre (20.346 richieste Opus ricostruite, dimensioni lette dalle intestazioni
+PNG/JPEG, token con la formula larghezza × altezza / 750): un'immagine vale in mediana 594 token, al p90 1.534.
+Il primo livello non piegava i risultati con immagini (`_testo` vuole solo testo), quindi gli screenshot restavano
+fino all'archiviazione del turno: 64M token d'immagine nelle sessioni principali dopo il fold (206M prima), più
+32M nei sotto-agenti dove il fold non arriva. Circa il 2,6% dei 3.700M token d'ingresso Opus. Il rumore nel testo
+dei risultati (ANSI, barre di avanzamento, righe ripetute) vale invece lo 0,3% dei 57,7M caratteri: non conviene.
+
+Ora il primo livello piega anche le immagini, prima della frontiera e solo quando la frontiera si sposta, come
+il testo: ogni immagine in base64 di un `tool_result` diventa la nota con il percorso di
+`originali/<tool_use_id>_<n>.<estensione>` (n: posizione del blocco nel risultato, da 0), il file decodificato che Read sa aprire. Restano com'erano le immagini
+con `cache_control`, i tipi fuori da png/jpeg/gif/webp e il base64 non valido. Nel profilo un'immagine vale 0
+caratteri, quindi la nota conta come caratteri aggiunti: il guadagno stimato non cresce e la frontiera non si
+sposta per le immagini. Il log ha `immagini` nel campo `fold`. Equivalenza Python/Rust verde su 1000 scenari, 10
+con immagini piegate. Il guadagno dal vivo va misurato dopo il riavvio.

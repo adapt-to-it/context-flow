@@ -63,6 +63,7 @@ struct Pieg {
     input: usize,
     doppi: usize,
     ripristinati: usize,
+    immagini: usize,
 }
 
 /// Quale punto di cache è in ordine di segnatura (identità del Python: punto is f, punto is pa).
@@ -234,6 +235,7 @@ impl Fold {
                 input: 0,
                 doppi: 0,
                 ripristinati: 0,
+                immagini: 0,
             }
         } else {
             piega_msgs(&mut messaggi, f, &cartella, cfg)?
@@ -575,6 +577,7 @@ impl Fold {
             ("input", piegato.input),
             ("doppi", piegato.doppi),
             ("ripristinati", piegato.ripristinati),
+            ("immagini", piegato.immagini),
         ] {
             if val > 0 {
                 fold.insert(voce.into(), json!(val));
@@ -1018,6 +1021,7 @@ fn piu_di(cfg: &Cfg) -> Piu {
         input: cfg.input,
         doppi: cfg.doppi,
         ripristinati: cfg.ripristinati,
+        immagini: cfg.immagini,
     }
 }
 
@@ -1032,6 +1036,7 @@ fn piega_msgs(messaggi: &mut Vec<Value>, f: usize, cartella: &str, cfg: &Cfg) ->
         input: p.input,
         doppi: p.doppi,
         ripristinati: p.ripristinati,
+        immagini: p.immagini,
     })
 }
 

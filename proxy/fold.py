@@ -156,7 +156,7 @@ def _id_guasto(msg_id):
 
 def _piu(cfg):
     # cosa si piega oltre a risultati e thinking
-    return {k: cfg[k] for k in ("input", "doppi", "ripristinati")}
+    return {k: cfg[k] for k in ("input", "doppi", "ripristinati", "immagini")}
 
 
 def _inizio_turno(messaggi):
@@ -430,7 +430,7 @@ def _create(rec, sessione, cfg, body):
                    "thinking": piegato["thinking"], "stima": int(k * dopo), "ms": round((ora() - t0) * 1000, 1)}
     rec["fold"]["punti"], rec["fold"]["segnati"] = esistenti, segnati
     rec["fold"]["ttl"] = [str(c.get("ttl") or "5m")[:4] for c in presenti][:8]
-    for voce in ("input", "doppi", "ripristinati"):
+    for voce in ("input", "doppi", "ripristinati", "immagini"):
         if piegato.get(voce):
             rec["fold"][voce] = piegato[voce]
     rec["fold"]["dove"] = dove  # punti già presenti: livello alto, sistema, tool, messaggi
