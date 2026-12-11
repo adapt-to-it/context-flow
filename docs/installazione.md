@@ -4,8 +4,8 @@ Provato su macOS 15 con l'app desktop di Claude Code e con la CLI. Tutto sta nel
 niente installazioni di sistema, niente `sudo`.
 
 Linux **non è provato**: il binario si compila e le prove Rust girano nella CI, ma nessuno lo ha fatto girare con
-Claude Code. Windows è provato in parte (sezione [Windows](#windows)): prove, avvio a mano e una richiesta della
-CLI; l'attività pianificata no. Al posto del LaunchAgent (passo 4) ci sono `proxy-rs/installa-linux.sh` (servizio utente
+Claude Code. Windows è provato in parte (sezione [Windows](#windows)): prove, avvio a mano, una richiesta della
+CLI e l'installazione dell'attività pianificata; non l'avvio dopo un nuovo accesso. Al posto del LaunchAgent (passo 4) ci sono `proxy-rs/installa-linux.sh` (servizio utente
 di systemd, `~/.config/systemd/user/it.contextflow.passante.service`) e `proxy-rs/installa-windows.ps1` (attività
 pianificata all'accesso, `it.contextflow.passante`); i file di stato sono gli stessi, sotto
 `~/.claude/context-flow` (su Windows `%USERPROFILE%\.claude\context-flow`). Il resto di questa guida descrive macOS.
@@ -140,7 +140,12 @@ OpenSSL 4.1, Python 3.12, Rust 1.100 e Claude Code 2.1.345 (CLI). I comandi `sh`
 | `passante.exe 47839 <log> <ca> fold`, poi `/context-flow/salute` | `ok` |
 | `/api/hello` attraverso il proxy, con la CA locale | 200, certificato emesso dalla CA locale |
 | `claude -p` con `HTTPS_PROXY` e `NODE_EXTRA_CA_CERTS` solo per quel comando | risposta corretta in 7 s; `/v1/messages` nel log con stato 200 |
-| `installa-windows.ps1` (attività pianificata) | **non provato** |
+| `installa-windows.ps1 fold` dal pacchetto della 0.3.1 | installato: attività `Running`, `/salute` e TLS locale sulla 47821 rispondono |
+| avvio dell'attività dopo un nuovo accesso a Windows | **non provato** |
+
+Fino alla 0.3.1 il binario Windows è un'applicazione console: l'attività pianificata apre sul desktop una finestra
+`passante-rs.exe`, e chiuderla ferma il proxy. Dalla 0.3.2 il binario non ha una console propria e non apre
+finestre. Lanciato da un terminale, scrive gli errori di avvio nella console di chi lo lancia.
 
 Prova a mano, da Git Bash, senza toccare `settings.json`:
 
@@ -160,6 +165,9 @@ Differenze rispetto a macOS:
 - Il log non riporta il programma che ha aperto la connessione: `client` si ricava solo su macOS.
 - Le cartelle di stato non ricevono i permessi 700: ereditano quelli del profilo utente.
 - I percorsi nelle note del fold usano `\`, come `os.path.join` di Python su Windows.
+- Il proxy non imposta `SO_REUSEADDR`: su Windows permetterebbe a una seconda istanza di ascoltare sulla stessa
+  porta senza errori. Dalla 0.3.2 la seconda istanza esce con l'errore 10048. Il riavvio con connessioni in
+  `TIME_WAIT` funziona anche senza.
 - Quando `claude -p` termina, i tunnel ciechi ancora aperti (per esempio verso `mcp-proxy.anthropic.com`, uno per
   connettore MCP) finiscono nel log con `ConnectionResetError`. Un client che chiude in modo ordinato non lascia
   errori.
