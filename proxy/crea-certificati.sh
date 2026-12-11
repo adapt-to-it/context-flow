@@ -7,6 +7,9 @@ set -eu
 D="${1:-$HOME/.claude/context-flow/ca}"
 # openssl di sistema su macOS; altrove il primo nel PATH (su Windows quello di Git Bash)
 if [ -x /usr/bin/openssl ]; then SSL=/usr/bin/openssl; else SSL=$(command -v openssl) || { echo "serve openssl"; exit 1; }; fi
+# Git Bash e MSYS2 trasformano "/CN=..." in un percorso Windows quando l'openssl scelto è un eseguibile nativo
+# (per esempio /ucrt64/bin/openssl). Altrove queste variabili non hanno effetto.
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 umask 077
 mkdir -p "$D"
 cd "$D"

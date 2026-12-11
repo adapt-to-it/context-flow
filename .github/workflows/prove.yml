@@ -1,5 +1,4 @@
-# Prove su ogni pull request verso main: Rust su macOS, Linux e Windows; Python ed equivalenza dei due fold su macOS
-# e Linux; sintassi degli script d'installazione. Avvisa (senza bloccare) se la versione di proxy-rs/Cargo.toml ha
+# Prove su ogni pull request verso main: Rust, Python ed equivalenza dei due fold su macOS, Linux e Windows; sintassi degli script d'installazione. Avvisa (senza bloccare) se la versione di proxy-rs/Cargo.toml ha
 # già una release: al merge non ne nascerebbe una nuova.
 name: prove
 
@@ -46,11 +45,12 @@ jobs:
         run: cargo test --locked --manifest-path proxy-rs/Cargo.toml
 
       - name: Prove Python, servizio ed equivalenza (fold Rust contro Python)
-        if: runner.os != 'Windows'
+        shell: bash
         run: |
-          python3 proxy/prova_nucleo.py
-          python3 proxy/prova_servizio_fold.py
-          python3 proxy/prova_ritento.py
+          . proxy-rs/prove/python.sh
+          "$PY" proxy/prova_nucleo.py
+          "$PY" proxy/prova_servizio_fold.py
+          "$PY" proxy/prova_ritento.py
           sh proxy-rs/prove/servizio.sh
           sh proxy-rs/prove/equivalenza.sh
 
