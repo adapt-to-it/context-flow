@@ -70,8 +70,9 @@ after = folding on every session (24,190 requests, 3.18 billion input tokens).
 > Personal, experimental project. It depends on how Claude Code talks to the API (`thread` `create`/`continue`,
 > shape of the `CONNECT`): a new client version can make it blind.
 
-> **In service on macOS only.** On Windows 10 the tests pass and the proxy has run by hand with the Claude Code
-> CLI (one request, December 11, 2026); the scheduled-task installer and daily use are untested. Linux builds
+> **In service on macOS only.** On Windows 10 the tests pass, the proxy has run by hand with the Claude Code CLI
+> (one request, December 11, 2026) and the 0.3.1 installer registers and starts the scheduled task; start after a
+> new logon and daily use are untested. Linux builds
 > and has its install script, but nobody has run it with Claude Code. If you try either, please open an issue
 > telling how it went.
 
@@ -101,7 +102,7 @@ fold switched on. Details, a manual trial on another port and uninstalling are i
 |---|---|---|---|
 | macOS (Apple Silicon and Intel) | `context-flow-v<V>-macos.tar.gz` | LaunchAgent, `installa-rs.sh` | tested, in service |
 | Linux x86_64 / arm64 (glibc) | `context-flow-v<V>-linux-x86_64.tar.gz`, `-linux-arm64.tar.gz` | systemd user service, `installa-linux.sh` | **untested** |
-| Windows x86_64 | `context-flow-v<V>-windows-x86_64.zip` | scheduled task at logon, `installa-windows.ps1` | tests and a manual run with the CLI pass; **scheduled task untested** |
+| Windows x86_64 | `context-flow-v<V>-windows-x86_64.zip` | scheduled task at logon, `installa-windows.ps1` | tests, a manual run with the CLI and the installer pass; **start at logon untested** |
 
 **1. The binary.** From the [releases](https://github.com/adapt-to-it/context-flow/releases) (unsigned binaries).
 On macOS and Linux, with `P` set to `macos`, `linux-x86_64` or `linux-arm64`:
@@ -195,8 +196,9 @@ private key is destroyed after signing the proxy's certificate, so it cannot be 
 site. Credentials pass through untouched and are never logged.
 
 **Which platforms are supported?**
-macOS is tested and in daily use. On Windows 10 the tests pass and a manual run with the Claude Code CLI works;
-the scheduled task is untested. Linux builds are published but untested.
+macOS is tested and in daily use. On Windows 10 the tests pass, a manual run with the Claude Code CLI works
+and the installer starts the scheduled task; start after a new logon is untested. Up to 0.3.1 the task opens a
+console window, and closing it stops the proxy; from 0.3.2 there is no window. Linux builds are published but untested.
 
 ## Releases
 

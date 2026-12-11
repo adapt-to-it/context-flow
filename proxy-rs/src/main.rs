@@ -74,6 +74,9 @@ fn main() -> ExitCode {
 async fn avvia(conf: Config) -> std::io::Result<()> {
     let indirizzo = SocketAddr::from(([127, 0, 0, 1], conf.porta));
     let socket = TcpSocket::new_v4()?;
+    // Su macOS e Linux SO_REUSEADDR permette di riavviare subito, con connessioni ancora in TIME_WAIT. Su Windows
+    // permette a un secondo processo di ascoltare sulla stessa porta già occupata, senza errori: lì non si imposta.
+    #[cfg(not(windows))]
     socket.set_reuseaddr(true)?;
     socket.bind(indirizzo)?;
     let listener = socket.listen(128)?;
