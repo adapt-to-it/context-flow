@@ -1,4 +1,7 @@
 //! Avvio del passante: `passante [porta] [log] [certificati] [piega]`, come proxy/passante.py.
+// Su Windows il passante non ha una console propria: l'attività pianificata non apre una finestra, che chiusa
+// fermerebbe il proxy. Lanciato da un terminale, gli errori vanno alla console di chi lo lancia (collega_console).
+#![cfg_attr(windows, windows_subsystem = "windows")]
 use context_flow_proxy::fold::Fold;
 use context_flow_proxy::ombra::Ombra;
 use context_flow_proxy::passante::{self, Config};
@@ -13,6 +16,8 @@ use tokio::net::TcpSocket;
 const PORTA: u16 = 47821;
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    collega_console();
     let argv: Vec<String> = std::env::args().collect();
     let casa = context_flow_proxy::casa();
     let porta = match argv.get(1) {
@@ -73,4 +78,34 @@ async fn avvia(conf: Config) -> std::io::Result<()> {
     socket.bind(indirizzo)?;
     let listener = socket.listen(128)?;
     passante::servi(conf, listener).await
+}
+
+/// Senza console propria lo stderr manca, salvo che chi lancia il passante l'abbia rediretto (attività pianificata,
+/// prove). Lanciato da un terminale, si collega alla console del processo padre e vi scrive lo stderr.
+#[cfg(windows)]
+fn collega_console() {
+    use std::ffi::c_void;
+    use std::os::windows::io::IntoRawHandle;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(quale: u32) -> *mut c_void;
+        fn SetStdHandle(quale: u32, handle: *mut c_void) -> i32;
+        fn AttachConsole(pid: u32) -> i32;
+    }
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    // SAFETY: chiamate di kernel32 senza puntatori in ingresso; l'handle passato a SetStdHandle resta aperto
+    // per tutta la vita del processo (into_raw_handle non lo chiude).
+    unsafe {
+        let attuale = GetStdHandle(STD_ERROR_HANDLE);
+        if !attuale.is_null() && attuale as isize != -1 {
+            return; // stderr già rediretto da chi ha lanciato il processo
+        }
+        if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
+            return; // nessuna console nel processo padre
+        }
+        if let Ok(f) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
+            SetStdHandle(STD_ERROR_HANDLE, f.into_raw_handle());
+        }
+    }
 }
