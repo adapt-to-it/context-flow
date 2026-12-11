@@ -8,6 +8,11 @@ d = os.path.join(tempfile.mkdtemp(), "s", "originali")
 lungo = "abc " * 500  # 2.000 caratteri
 
 
+def _solo_proprietario(cartella):
+    # Su Windows i bit di modo non esistono: la cartella eredita i permessi del profilo utente
+    return os.name == "nt" or stat.S_IMODE(os.stat(cartella).st_mode) == 0o700
+
+
 def ris(i, content, **altro):
     return dict({"type": "tool_result", "tool_use_id": i, "content": content}, **altro)
 
@@ -50,7 +55,7 @@ assert b == ris("toolu_b", sostituto("toolu_b", lungo + "fine")), b
 assert msgs[2]["content"][2:] == orig[2]["content"][2:]
 assert sorted(os.listdir(d)) == ["toolu_a.txt", "toolu_b.txt"]
 assert open(os.path.join(d, "toolu_b.txt"), encoding="utf-8").read() == lungo + "fine"
-assert stat.S_IMODE(os.stat(d).st_mode) == 0o700
+assert _solo_proprietario(d)
 
 piegati = copy.deepcopy(msgs)
 assert n.piega(msgs, 3, d, 800, True) == {"tolti": 0, "blocchi": 0, "thinking": 0} and msgs == piegati, "piegare due volte non cambia nulla"
@@ -183,7 +188,7 @@ assert nuovi == attesi, [m["role"] for m in nuovi]
 assert all(x is y for x, y in zip(nuovi[:2] + nuovi[3:6] + nuovi[7:], attesi[:2] + attesi[3:6] + attesi[7:])), "stessi oggetti"
 assert info == {"turni": 2, "indici": [2, 3, 5, 6, 9, 10], "note": len(n1) + len(n2)}, info
 assert json.load(open(f1, encoding="utf-8")) == [M[2], M[3], M[5], M[6]] and json.load(open(f2, encoding="utf-8")) == [M[9], M[10]]
-assert stat.S_IMODE(os.stat(d2).st_mode) == 0o700
+assert _solo_proprietario(d2)
 # da e protetti limitano i turni toccati; scrivi False non scrive
 assert n.livello2(M, 8, 16, d2)[1]["indici"] == [9, 10] and n.livello2(M, 0, 13, d2, {8})[1]["indici"] == [2, 3, 5, 6]
 assert n.livello2(M, 0, 12, d2)[1]["indici"] == [2, 3, 5, 6], "il turno deve stare tutto prima di F2"
@@ -241,7 +246,7 @@ assert all(x is y for x, y in zip(nuovi[:9] + nuovi[10:], M[:8] + M[16:])), "ste
 assert _valida(nuovi)
 assert info == {"turni": 2, "indici": list(range(8, 16)), "note": len(nota)}, info
 assert json.load(open(g1, encoding="utf-8")) == M[8:13] and json.load(open(g2, encoding="utf-8")) == M[13:16]
-assert stat.S_IMODE(os.stat(d4).st_mode) == 0o700
+assert _solo_proprietario(d4)
 # il primo turno e l'ultimo non si archiviano mai; conta l'identità del messaggio, non l'uguaglianza
 assert n.livello3(M, [M[0], M[16]], d4)[1]["turni"] == 0
 assert n.livello3(M, [copy.deepcopy(M[8])], d4)[1]["turni"] == 0

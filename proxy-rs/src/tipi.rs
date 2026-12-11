@@ -36,6 +36,7 @@ pub fn formatta(modello: &str, n: usize, path: &str) -> String {
 }
 
 /// os.path.join(a, b) per percorsi POSIX: b assoluto vince, nessuna barra doppia.
+#[cfg(not(windows))]
 pub fn percorso(a: &str, b: &str) -> String {
     if b.starts_with('/') || a.is_empty() {
         b.to_string()
@@ -44,4 +45,12 @@ pub fn percorso(a: &str, b: &str) -> String {
     } else {
         format!("{a}/{b}")
     }
+}
+
+/// os.path.join(a, b) su Windows (ntpath): separatore "\", nessun separatore se a finisce con "\", "/" o ":".
+/// Path::join della libreria standard segue le stesse regole; le note citano questi percorsi, quindi i byte
+/// devono coincidere con quelli del fold Python.
+#[cfg(windows)]
+pub fn percorso(a: &str, b: &str) -> String {
+    std::path::Path::new(a).join(b).to_string_lossy().into_owned()
 }

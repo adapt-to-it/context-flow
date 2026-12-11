@@ -272,7 +272,8 @@ def _scrivi(cartella, nome, testo):
             pass
         return
     try:
-        with open(os.path.join(cartella, nome), "x", encoding="utf-8") as f:
+        # newline="": l'originale si scrive com'è; su Windows il modo testo cambierebbe "\n" in "\r\n"
+        with open(os.path.join(cartella, nome), "x", encoding="utf-8", newline="") as f:
             f.write(testo)
     except FileExistsError:
         pass

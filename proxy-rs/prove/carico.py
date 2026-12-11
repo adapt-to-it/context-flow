@@ -1,7 +1,9 @@
 """Misura di memoria del passante (Rust o Python) con corpi da 1 a 15 MB, contro un'API finta locale.
 
 Uso: python3 proxy-rs/prove/carico.py rust|python [porta]
-Nessuna richiesta esce dal Mac: il proxy si connette all'API finta (CA di prova in una cartella temporanea), lo
+Su Windows la memoria è il working set e il suo picco (GetProcessMemoryInfo, gli stessi valori di WorkingSet64 e
+PeakWorkingSet64 di Get-Process); su macOS RSS campionato con ps e la Physical footprint di vmmap.
+Nessuna richiesta esce dal computer: il proxy si connette all'API finta (CA di prova in una cartella temporanea), lo
 stato del fold va in una BASE temporanea. Il proxy in servizio sulla 47821 non si tocca.
 """
 import json, os, socket, ssl, subprocess, sys, tempfile, threading, time, uuid
@@ -13,6 +15,7 @@ CA_LOCALE = os.path.expanduser("~/.claude/context-flow/ca")  # certificati del p
 quale = sys.argv[1]
 PORTA = int(sys.argv[2]) if len(sys.argv) > 2 else 47831
 T = tempfile.mkdtemp(prefix="cf-carico-")
+WINDOWS = os.name == "nt"
 
 
 def sh(*a):
@@ -62,7 +65,7 @@ json.dump({"sessioni": ["*"], "livello2_turno": True}, open(T + "/base/fold.json
 env = dict(os.environ, CF_FOLD=T + "/base", CF_API_INDIRIZZO="127.0.0.1:%d" % PORTA_API, CF_API_CA=T + "/ca.pem")
 env.pop("HTTPS_PROXY", None)
 if quale == "rust":
-    cmd = [REPO + "/proxy-rs/target/release/passante", str(PORTA), T + "/base/log", CA_LOCALE, "fold"]
+    cmd = [REPO + "/proxy-rs/target/release/passante" + (".exe" if WINDOWS else ""), str(PORTA), T + "/base/log", CA_LOCALE, "fold"]
 else:  # il Python in servizio, con api.anthropic.com risolto sull'API finta e la sua CA come radice
     env["SSL_CERT_FILE"] = T + "/ca.pem"
     avvio = ("import socket,runpy,sys,ssl;g=socket.getaddrinfo;d=ssl.create_default_context\n"
@@ -71,18 +74,47 @@ else:  # il Python in servizio, con api.anthropic.com risolto sull'API finta e l
              "import socket;g=socket.getaddrinfo\n"
              "socket.getaddrinfo=lambda h,p,*a,**k: g('127.0.0.1',%d,*a,**k) if h=='api.anthropic.com' else g(h,p,*a,**k)\n"
              "sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')" % PORTA_API)
-    cmd = ["/usr/bin/python3", "-c", avvio, REPO + "/proxy/passante.py", str(PORTA), T + "/base/log", CA_LOCALE,
+    cmd = [sys.executable if WINDOWS else "/usr/bin/python3", "-c", avvio, REPO + "/proxy/passante.py", str(PORTA), T + "/base/log", CA_LOCALE,
            REPO + "/proxy/fold.py"]
 proc = subprocess.Popen(cmd, env=env, stderr=open(T + "/err", "w"))
 import atexit; atexit.register(proc.terminate)
 time.sleep(1.5)
+# se la porta è occupata il proxy esce subito, e le richieste andrebbero a chi la occupa
+assert proc.poll() is None, "il proxy non è partito: " + open(T + "/err", encoding="utf-8", errors="replace").read()[-500:]
+
+
+def _memoria_windows():
+    # PROCESS_MEMORY_COUNTERS_EX di GetProcessMemoryInfo, in MB
+    import ctypes
+    from ctypes import wintypes
+
+    class Contatori(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+            (n, ctypes.c_size_t) for n in ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+                                           "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage",
+                                           "PagefileUsage", "PeakPagefileUsage", "PrivateUsage")]
+    k32, psapi = ctypes.WinDLL("kernel32"), ctypes.WinDLL("psapi")
+    k32.OpenProcess.restype = wintypes.HANDLE
+    h = k32.OpenProcess(0x1000 | 0x0010, False, proc.pid)  # QUERY_LIMITED_INFORMATION | VM_READ
+    c = Contatori()
+    c.cb = ctypes.sizeof(c)
+    ok = psapi.GetProcessMemoryInfo(wintypes.HANDLE(h), ctypes.byref(c), c.cb)
+    k32.CloseHandle(wintypes.HANDLE(h))
+    assert ok, "GetProcessMemoryInfo"
+    mb = lambda x: round(x / 1048576, 1)
+    return {"working_set": mb(c.WorkingSetSize), "picco_working_set": mb(c.PeakWorkingSetSize),
+            "privata": mb(c.PrivateUsage), "picco_privata": mb(c.PeakPagefileUsage)}
 
 
 def rss():
+    if WINDOWS:
+        return _memoria_windows()["working_set"]
     return int(subprocess.run(["ps", "-o", "rss=", "-p", str(proc.pid)], capture_output=True, text=True).stdout or 0) // 1024
 
 
 def impronta():
+    if WINDOWS:
+        return _memoria_windows()
     out = subprocess.run(["vmmap", "--summary", str(proc.pid)], capture_output=True, text=True).stdout
     return {r.split(":")[0].strip(): r.split(":")[1].strip() for r in out.splitlines() if r.startswith("Physical footprint")}
 
@@ -145,7 +177,7 @@ risultati.append(("8x5", round(time.time() - t, 2)))
 time.sleep(1)
 fine.set()
 dopo = (rss(), impronta())
-righe = [json.loads(l) for f in os.listdir(T + "/base/log") for l in open(os.path.join(T + "/base/log", f))]
+righe = [json.loads(l) for f in os.listdir(T + "/base/log") for l in open(os.path.join(T + "/base/log", f), encoding="utf-8")]
 fold = [r.get("fold", {}).get("tolti") for r in righe if r.get("path") == "/v1/messages"]
 print(json.dumps({"proxy": quale, "rss_riposo_mb": riposo[0], "impronta_riposo": riposo[1], "rss_picco_mb": picco[0],
                   "rss_dopo_mb": dopo[0], "impronta_dopo": dopo[1], "secondi": risultati, "fold_tolti": fold,

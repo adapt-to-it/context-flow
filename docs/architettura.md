@@ -108,6 +108,9 @@ secondi, tranne oltre `urgente`, quando la compattazione è vicina. Dopo un riav
 | Ruolo | servizio | riferimento del comportamento |
 | Memoria (prova con corpi da 1–15 MB) | 1,3 MB a riposo, picco 50–66 MB | 16 MB a riposo, picco 106–109 MB |
 
+Le misure della tabella sono su macOS. Su Windows 10 il Rust ha un working set di 4,3 MB a riposo e un picco di
+61,4 MB nella stessa prova ([installazione.md](installazione.md#windows)).
+
 Le due versioni producono gli stessi byte e leggono e scrivono gli stessi file. Possono subentrare l'una
 all'altra senza perdere lo stato delle conversazioni: lo verifica `proxy-rs/prove/equivalenza.py`. Moduli Rust:
 

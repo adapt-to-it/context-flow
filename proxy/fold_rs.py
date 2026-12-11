@@ -3,6 +3,7 @@
 Il driver legge una richiesta JSON per riga su stdin e risponde con una riga JSON su stdout. Una richiesta alla volta:
 _lock tiene in fila le chiamate sulla stessa coppia di pipe.
 """
+import atexit
 import base64
 import itertools
 import json
@@ -19,13 +20,22 @@ import fold_nucleo as nucleo  # noqa: E402
 import ombra  # noqa: E402  le prove cambiano ombra.BIG_BODY: lo si passa al driver
 
 REPO = os.path.dirname(QUI)
-DRIVER = os.environ.get("CF_FOLD_DRIVER") or os.path.join(REPO, "proxy-rs", "target", "debug", "fold-driver")
+DRIVER = os.environ.get("CF_FOLD_DRIVER") or os.path.join(
+    REPO, "proxy-rs", "target", "debug", "fold-driver" + (".exe" if os.name == "nt" else ""))
 ora = time.time  # le prove lo sostituiscono: si legge a ogni chiamata
 
 _lock = threading.Lock()  # una richiesta alla volta sul driver
 _contatore = itertools.count(1)
 _ids = {}  # id(rec) -> (identificativo, rec): rec è tenuto vivo, così id(rec) non si riusa
 _driver = subprocess.Popen([DRIVER], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+
+@atexit.register
+def _chiudi():
+    # chiude il driver prima dello smontaggio dell'interprete: su Windows Popen.__del__ a fine processo
+    # può trovare l'handle già chiuso e stampare un OSError
+    _driver.stdin.close()
+    _driver.wait(timeout=10)
 
 
 def _id(rec):

@@ -6,7 +6,9 @@ poi si porta in Rust, e la prova di equivalenza conferma che le due versioni coi
 ## Prove
 
 Tutte si lanciano dalla radice della repo e non toccano il proxy in servizio né `~/.claude`: usano cartelle
-temporanee e porte libere.
+temporanee e porte libere. Su Windows i comandi `sh` vanno lanciati da Git Bash, e al posto di `python3` si usa
+`python` o `py`. Gli script `.sh` scelgono da soli il primo interprete che funziona (`proxy-rs/prove/python.sh`):
+su Windows `python3` può essere l'alias del Microsoft Store, che non esegue niente.
 
 | Comando | Cosa prova |
 |---|---|
@@ -40,8 +42,10 @@ python3 proxy-rs/prove/carico.py python 47832
 ```
 
 Lo script avvia il proxy scelto su una porta libera, con un'API finta locale e una CA di prova: nessuna
-richiesta esce dal Mac. Manda dei `create` da 1, 5, 10 e 15 MB, poi 8 da 5 MB in parallelo, e misura la RAM
-residente e l'impronta fisica (`vmmap --summary`) a riposo, al picco e dopo il carico. Risultati del 4 dicembre
+richiesta esce dal computer. Manda dei `create` da 1, 5, 10 e 15 MB, poi 8 da 5 MB in parallelo, e misura la RAM
+residente e l'impronta fisica (`vmmap --summary`) a riposo, al picco e dopo il carico. Su Windows misura il
+working set, il suo picco e la memoria privata (`GetProcessMemoryInfo`, gli stessi contatori di `Get-Process`).
+Se la porta scelta è occupata, lo script si ferma: le richieste non devono finire a un altro proxy. Risultati del 4 dicembre
 2026 in [progetto-fold.md](../progetto-fold.md), sezione "Il passante in Rust".
 
 ## Regole del progetto

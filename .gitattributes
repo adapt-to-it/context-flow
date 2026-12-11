@@ -1,0 +1,11 @@
+# Su Windows git converte i fine riga in CRLF (core.autocrlf=true). Gli script sh, i sorgenti
+# e i dati di prova devono restare LF: sh non legge "\r", e le prove confrontano i byte.
+*.sh    text eol=lf
+*.py    text eol=lf
+*.rs    text eol=lf
+*.json  text eol=lf
+*.jsonl text eol=lf
+*.toml  text eol=lf
+Cargo.lock text eol=lf
+proxy-rs/tests/dati/** text eol=lf
+studio/prove/**        text eol=lf
